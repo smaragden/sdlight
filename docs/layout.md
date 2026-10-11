@@ -36,6 +36,9 @@ package.json           Pi package manifest
 skills/<name>/SKILL.md the nine skills
 templates/             spec, plan, feature doc, and project doc templates
 extensions/            Pi extension: seed count, /seeds, /browse-seeds
+hooks/                 Claude Code mod: the same seed count and commands
+types/                 the mod's state types
+tests/                 the mod's tests, run with `claude plugin test .`
 scripts/diagrams.py    generates the README diagrams in docs/img/
 docs/sdlight/          sdlight's own vault, from building sdlight with itself
 .github/workflows/     release-please, which versions and releases sdlight

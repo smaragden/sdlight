@@ -110,14 +110,18 @@ the code has since contradicted, and regenerates a project overview.
 There is no build skill. The agent writes code with its normal tools, and
 sdlight supplies the review between steps.
 
-## Pi extras
+## Seed extras
 
-On Pi, sdlight also loads a small extension:
+On both hosts, sdlight also adds:
 
 - a status line with the number of seeds and how many are uncommitted,
 - `/seeds` to list uncommitted seeds,
 - `/browse-seeds` to scroll through seeds, jump to a random one, and start
   a brainstorm on it.
+
+On Pi these come from an extension. On Claude Code they come from a mod,
+the plugin's hooks module, which needs a Claude Code version with mod
+support.
 
 ## Documentation
 
