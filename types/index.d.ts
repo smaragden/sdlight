@@ -42,8 +42,12 @@ declare module 'claude-code' {
   interface PluginState {
     sdlight: {
       vault: Vault
-      /** Slug of the seed the browse pane previews. */
-      highlight: string
+      /** What the browse pane's filter field holds. */
+      filter: string
+      /** Index, among the filtered seeds, of the first row drawn. */
+      offset: number
+      /** Which drawn row the browse pane's selection is on. */
+      cursor: number
     }
   }
 }

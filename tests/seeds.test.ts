@@ -1,6 +1,9 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
+import { filterSeeds, unwrap } from '../hooks/vault'
+import type { Seed } from '../types'
+
 const PANE = 'sdlight-seeds'
 const RUN = {
   args: '',
@@ -34,11 +37,11 @@ const NOW = Date.parse('2026-10-11')
  * beta as untracked, and a record of the calls the plugin makes. The engine
  * hands the fs hooks paths resolved against the session's cwd.
  */
-function host(on: On) {
+function host(on: On, files: Record<string, string> = FILES) {
   const seen = { status: [] as (string | undefined)[], runs: [] as string[] }
   mock.clock(on, { now: NOW })
   on('fs.list', async (_$, e) => ({
-    value: Object.keys(FILES)
+    value: Object.keys(files)
       .filter(path => e.path.endsWith(path.slice(0, path.lastIndexOf('/'))))
       .map(path => ({
         name: path.slice(path.lastIndexOf('/') + 1),
@@ -49,7 +52,7 @@ function host(on: On) {
       })),
   }))
   on('fs.read', async (_$, e) => ({
-    value: Object.entries(FILES).find(([path]) => e.path.endsWith(path))?.[1] ?? '',
+    value: Object.entries(files).find(([path]) => e.path.endsWith(path))?.[1] ?? '',
   }))
   on('process.run', async (_$, e) => ({
     value: {
@@ -105,9 +108,8 @@ describe('seeds', () => {
         expect(await ui.find({ type: 'Text', text: '1 related link' })).toBeDefined()
         expect(await ui.find({ type: 'Text', text: /1 spec open · 1 shipped/ })).toBeDefined()
         // Table rows, newest first, with age and umbrella stage.
-        const alpha = await ui.find({ type: 'Button', key: 'alpha' })
-        expect(alpha?.text).toMatch(/alpha\s+2d\s+-\s+big 1\/2/)
-        expect((await ui.find({ type: 'Button', key: 'beta' }))?.text).toMatch(/beta\s+2mo\s+2/)
+        expect((await ui.find({ type: 'Button', key: 'row-0' }))?.text).toMatch(/alpha\s+2d\s+-\s+big 1\/2/)
+        expect((await ui.find({ type: 'Button', key: 'row-1' }))?.text).toMatch(/beta\s+2mo\s+2/)
         // Preview of alpha: its stage track and its body as markdown.
         expect(await ui.find({ type: 'Text', text: /stage 1 of 2/ })).toBeDefined()
         expect(await ui.find({ type: 'Text', text: '✓ shipped-one' })).toBeDefined()
@@ -127,7 +129,92 @@ describe('seeds', () => {
       requestId: PANE,
       props: paneProps(120),
     })
-    await ui.press({ key: 'beta' })
+    await ui.press({ key: 'row-1' })
     expect(seen.runs.at(-1)).toBe('sdlight:sdlc-brainstorm docs/sdlight/seeds/beta.md')
+  })
+
+  test('the filter narrows the table and enter brainstorms the top match', async ($, on) => {
+    const seen = host(on)
+    await $.command.run({ ...RUN, command: 'browse-seeds' })
+    const ui = await $.ui.mount({
+      plugin: 'sdlight',
+      surface: 'terminal',
+      component: 'Pane',
+      requestId: PANE,
+      props: paneProps(80),
+    })
+    await ui.input({ key: 'filter', text: 'bt', kind: 'change' })
+    expect((await ui.find({ type: 'Button', key: 'row-0' }))?.text).toMatch(/^. beta/)
+    expect(await ui.find({ type: 'Button', key: 'row-1' })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: '1 of 2' })).toBeDefined()
+    await ui.input({ key: 'filter', text: 'bt' })
+    expect(seen.runs.at(-1)).toBe('sdlight:sdlc-brainstorm docs/sdlight/seeds/beta.md')
+  })
+
+  test('moving past the last row scrolls the list', async ($, on) => {
+    // 30 seeds, newest first: seed-00 is a day old, seed-29 thirty days.
+    const many: Record<string, string> = {}
+    for (let i = 0; i < 30; i++) {
+      const name = `seed-${String(i).padStart(2, '0')}`
+      const created = new Date(NOW - (i + 1) * 86_400_000).toISOString().slice(0, 10)
+      many[`docs/sdlight/seeds/${name}.md`] = `---\nseed: ${name}\ncreated: ${created}\n---\n\nIdea ${i}.\n`
+    }
+    host(on, many)
+    await $.command.run({ ...RUN, command: 'browse-seeds' })
+    const ui = await $.ui.mount({
+      plugin: 'sdlight',
+      surface: 'terminal',
+      component: 'Pane',
+      requestId: PANE,
+      props: paneProps(80),
+    })
+    const rows = (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('row-')).length
+    expect(rows).toBeGreaterThan(5)
+    const last = `row-${rows - 1}`
+    const focus = (element: string) =>
+      $.ui.focus({ component: 'Pane', requestId: PANE, element, origin: { kind: 'person' } })
+    await focus(last)
+    expect((await focus('random')).deny).toBeDefined()
+    expect((await ui.find({ type: 'Button', key: last }))?.text).toMatch(`seed-${String(rows).padStart(2, '0')}`)
+    expect(await ui.find({ type: 'Text', text: /^2-\d+ of 30, more below$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Markdown', text: `Idea ${rows}.` })).toBeDefined()
+    // And back up past the first row.
+    await focus('row-0')
+    expect((await focus('filter')).deny).toBeDefined()
+    expect((await ui.find({ type: 'Button', key: 'row-0' }))?.text).toMatch('seed-00')
+  })
+})
+
+describe('vault', () => {
+  const seed = (slug: string, body = ''): Seed =>
+    ({ slug, path: '', body, ageDays: 0, related: [], isUncommitted: false, words: 0 })
+  const seeds = [
+    seed('volume-emission-clamp'),
+    seed('hair-chiang-lobe-math', 'Fix the azimuthal lobe.'),
+    seed('mesh-light-edit', 'Volume edits re-triangulate.'),
+  ]
+
+  test('a fuzzy term matches slugs in order, word starts first', () => {
+    expect(filterSeeds(seeds, 'vec').map(m => m.seed.slug)).toEqual(['volume-emission-clamp'])
+    expect(filterSeeds(seeds, 'hcl')[0]?.hits).toEqual([0, 5, 12])
+  })
+
+  test('a term that misses the slug can match the body, ranked lower', () => {
+    expect(filterSeeds(seeds, 'volume').map(m => m.seed.slug)).toEqual([
+      'volume-emission-clamp',
+      'mesh-light-edit',
+    ])
+  })
+
+  test('every term must match, and an empty query keeps every seed', () => {
+    expect(filterSeeds(seeds, 'hair azimuthal').map(m => m.seed.slug)).toEqual(['hair-chiang-lobe-math'])
+    expect(filterSeeds(seeds, 'hair nope')).toEqual([])
+    expect(filterSeeds(seeds, '  ')).toHaveLength(3)
+  })
+
+  test('unwrap joins soft-wrapped paragraph lines and leaves blocks alone', () => {
+    expect(unwrap('one\ntwo\n\n- a\n  more\n- b\n\n```\nx\ny\n```')).toBe(
+      'one two\n\n- a more\n- b\n\n```\nx\ny\n```',
+    )
   })
 })

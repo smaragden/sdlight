@@ -1,7 +1,9 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderElement, RenderInput } from 'claude-code'
 
 import type { Seed, SeedStage, Vault } from '../types'
+import type { Match } from './vault'
+import { filterSeeds, parseStages, slugOf, splitFrontmatter, uncommittedFrom, unwrap } from './vault'
 
 // The Claude Code side of what extensions/seed-counter.ts does on Pi: a
 // status line with the seed count, /seeds, and /browse-seeds.
@@ -9,71 +11,39 @@ import type { Seed, SeedStage, Vault } from '../types'
 const SEEDS_DIR = 'docs/sdlight/seeds'
 const SPECS_DIR = 'docs/sdlight/specs'
 const FEATURES_DIR = 'docs/sdlight/features'
+const DAY_MS = 24 * 60 * 60 * 1000
 const PANE = 'sdlight-seeds'
-// Table rows and preview rows the pane always occupies. Fixed so it keeps a
-// constant height as you move between seeds of different lengths.
-const LIST_ROWS = 10
+const FILTER = 'filter'
+const RANDOM = 'random'
+const row = (slot: number) => `row-${slot}`
+// Rows the preview takes when stacked under the table. Fixed so the pane
+// keeps its height as you move between seeds of different lengths.
 const PREVIEW_ROWS = 14
+// Table rows when the pane sits inline above the prompt rather than docked.
+const INLINE_ROWS = 8
 // From this many body columns the preview sits beside the table.
 const SIDE_BY_SIDE = 110
-// Age bands for the freshness bar: fresh under two weeks, stale from two months.
+// Age bands: fresh under two weeks, stale from two months.
 const FRESH_DAYS = 14
 const STALE_DAYS = 60
-const DAY_MS = 24 * 60 * 60 * 1000
 
 const vault = atom({ plugin: 'sdlight', key: 'vault' } as const, {
   seeds: [],
   specs: 0,
   features: 0,
 } as Vault)
-const highlight = atom({ plugin: 'sdlight', key: 'highlight' } as const, '')
+const filter = atom({ plugin: 'sdlight', key: 'filter' } as const, '')
+const offset = atom({ plugin: 'sdlight', key: 'offset' } as const, 0)
+const cursor = atom({ plugin: 'sdlight', key: 'cursor' } as const, 0)
 
-type SeedStatus =
-  | { kind: 'no-seeds' }
-  // total: seed files in the vault. uncommitted: repo-relative paths of
-  // seeds not yet committed, or null when cwd isn't a git work tree.
-  | { kind: 'ok'; total: number; uncommitted: string[] | null }
-
-/** Split a leading YAML frontmatter block (--- ... ---) from the rest. */
-function splitFrontmatter(content: string): { fields: Map<string, string[]>; body: string } {
-  const fields = new Map<string, string[]>()
-  const match = content.match(/^---\n([\s\S]*?)\n---\n?/)
-  if (!match) return { fields, body: content.trim() }
-  // Enough YAML for seed frontmatter: `key: value`, `key: [a, b]`, and
-  // `key:` followed by `- item` lines.
-  let current: string | undefined
-  for (const line of match[1]!.split('\n')) {
-    const item = line.match(/^\s+-\s+(.+)$/)
-    if (item && current) {
-      fields.get(current)!.push(item[1]!.trim())
-      continue
-    }
-    const pair = line.match(/^([\w-]+):\s*(.*)$/)
-    if (!pair) continue
-    current = pair[1]!
-    const value = pair[2]!.trim()
-    const list = value.match(/^\[(.*)\]$/)
-    fields.set(
-      current,
-      list
-        ? list[1]!.split(',').map(v => v.trim()).filter(Boolean)
-        : value ? [value] : [],
-    )
-  }
-  return { fields, body: content.slice(match[0].length).trim() }
-}
-
-/** The slugs an umbrella spec's Stages section lists, in order. */
-function parseStages(spec: string): string[] {
-  const section = spec.match(/^## Stages[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)
-  if (!section) return []
-  const slugs: string[] = []
-  for (const line of section[1]!.split('\n')) {
-    const item = line.match(/^\s*\d+\.\s+`?([\w.-]+)`?/)
-    if (item) slugs.push(item[1]!)
-  }
-  return slugs
-}
+// The rows are drawn under fixed keys (row-0, row-1, ...) and the list
+// scrolls under them, so the focus ring never chases a row that moved. The
+// focus hook needs to know how many rows the last drawing had, and where the
+// ring is; neither is state a drawing may write, so they live here. A reload
+// starts them over, and the next drawing sets them again.
+let drawnRows = 0
+let pageRows = INLINE_ROWS
+let ringAt: string | undefined
 
 /** The .md files in a vault directory, sorted. [] when it is missing. */
 async function markdownFiles($: EngineInterface, dir: string) {
@@ -87,12 +57,9 @@ async function markdownFiles($: EngineInterface, dir: string) {
   }
 }
 
-const slugOf = (name: string) => name.slice(0, -'.md'.length)
-
 /**
- * The seed files that have uncommitted changes in the working tree (new,
- * untracked, staged, or modified), or null when cwd isn't a git work tree.
- * Deletions are not counted.
+ * The seed files with uncommitted changes in the working tree, or null when
+ * cwd isn't a git work tree.
  */
 async function uncommittedSeeds($: EngineInterface): Promise<string[] | null> {
   try {
@@ -102,25 +69,7 @@ async function uncommittedSeeds($: EngineInterface): Promise<string[] | null> {
       'git', 'status', '--porcelain=v1', '--untracked-files=all', '--', SEEDS_DIR,
     ])
     if (exitCode !== 0) return null
-
-    const files = new Set<string>()
-    for (const line of stdout.split('\n')) {
-      if (!line.trim()) continue
-      // Format: "XY <path>" where XY is a two-char status code.
-      const index = line[0]
-      const worktree = line[1]
-      let path = line.slice(3).trim()
-      // Renames render as "old -> new"; keep the new path.
-      const arrow = path.indexOf(' -> ')
-      if (arrow !== -1) path = path.slice(arrow + 4)
-      // Strip surrounding quotes git adds for paths with special chars.
-      if (path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1)
-      if (!path.endsWith('.md')) continue
-      // Skip pure deletions: the seed is gone, not pending.
-      if (index === 'D' || worktree === 'D') continue
-      files.add(path)
-    }
-    return [...files].sort()
+    return uncommittedFrom(stdout)
   } catch {
     // git missing or not runnable: treat as no work tree.
     return null
@@ -174,6 +123,12 @@ async function loadVault($: EngineInterface): Promise<Vault> {
   return { seeds, specs: specFiles.length, features: featureFiles.length }
 }
 
+type SeedStatus =
+  | { kind: 'no-seeds' }
+  // total: seed files in the vault. uncommitted: repo-relative paths of
+  // seeds not yet committed, or null when cwd isn't a git work tree.
+  | { kind: 'ok'; total: number; uncommitted: string[] | null }
+
 async function seedStatus($: EngineInterface): Promise<SeedStatus> {
   const total = (await markdownFiles($, SEEDS_DIR)).length
   if (total === 0) return { kind: 'no-seeds' }
@@ -193,8 +148,28 @@ async function refresh($: EngineInterface): Promise<SeedStatus> {
   return status
 }
 
+const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n))
+
+/** The window over the filtered seeds: which rows show, and which is selected. */
+function windowOf(matches: readonly Match[], at: number, slot: number, rows: number) {
+  const start = clamp(at, 0, Math.max(0, matches.length - rows))
+  const shown = matches.slice(start, start + rows)
+  const selected = clamp(slot, 0, Math.max(0, shown.length - 1))
+  return { start, shown, selected, match: shown[selected] }
+}
+
+/** The browser's current window, read from state. */
+async function currentWindow($: EngineInterface, rows: number) {
+  const [{ seeds }, query, at, slot] = await Promise.all([
+    read($, vault), read($, filter), read($, offset), read($, cursor),
+  ])
+  const matches = filterSeeds(seeds, query)
+  return { matches, seeds, query, ...windowOf(matches, at, slot, rows) }
+}
+
 /** Close the browser and start a brainstorm on the chosen seed. */
-async function brainstorm($: EngineInterface, seed: Seed): Promise<void> {
+async function brainstorm($: EngineInterface, seed: Seed | undefined): Promise<void> {
+  if (!seed) return
   await $.ui.close({ id: PANE })
   // The skill is listed as a slash command, namespaced by the plugin.
   const commands = await $.command.list()
@@ -204,13 +179,15 @@ async function brainstorm($: EngineInterface, seed: Seed): Promise<void> {
   await $.command.run({ command, args: seed.path })
 }
 
-/** Jump the selection to a uniformly random seed. Never starts a brainstorm. */
+/** Jump the selection to a random seed among those the filter keeps. */
 async function pickRandom($: EngineInterface): Promise<void> {
-  const { seeds } = await read($, vault)
-  const pick = seeds[Math.floor(Math.random() * seeds.length)]
-  if (!pick) return
-  await update($, highlight, () => pick.slug)
-  await $.ui.focus({ requestId: PANE, key: pick.slug })
+  const { matches } = await currentWindow($, pageRows)
+  if (matches.length === 0) return
+  const pick = Math.floor(Math.random() * matches.length)
+  const start = clamp(pick - Math.floor(pageRows / 2), 0, Math.max(0, matches.length - pageRows))
+  await update($, offset, () => start)
+  await update($, cursor, () => pick - start)
+  await $.ui.focus({ requestId: PANE, key: row(pick - start) })
 }
 
 /** `text` cut or padded to exactly `width` cells. */
@@ -239,6 +216,15 @@ function columns(width: number) {
   return { mark, slug, age: ageCol, rel, umbrella }
 }
 
+/** How many table rows fit: the dock's height, less the rest of the pane. */
+function tableRows(e: RenderInput<'Pane'>, isWide: boolean): number {
+  if (e.props.placement !== 'dock') return INLINE_ROWS
+  // Header (4), filter (1), table head (1), position (1), footer (1), the
+  // pane's frame (2) and the prompt beneath (6).
+  const chrome = 16 + (isWide ? 0 : PREVIEW_ROWS)
+  return clamp((e.viewport?.rows ?? 40) - chrome, 6, 60)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -247,7 +233,7 @@ export const register: Register = on => {
     })
     await $.command.register({
       name: 'browse-seeds',
-      description: 'Browse seeds and take one to brainstorming',
+      description: 'Browse and filter seeds, and take one to brainstorming',
     })
     const started = await next(e)
     await refresh($)
@@ -281,40 +267,65 @@ export const register: Register = on => {
     const loaded = await loadVault($)
     if (loaded.seeds.length === 0) return { text: 'No seeds to browse.' }
     await update($, vault, () => loaded)
-    await update($, highlight, () => loaded.seeds[0]!.slug)
+    await update($, filter, () => '')
+    await update($, offset, () => 0)
+    await update($, cursor, () => 0)
+    ringAt = FILTER
     await $.ui.open({
       id: PANE,
       title: 'Seeds',
       focus: true,
       closeOnEscape: true,
       holdToasts: true,
-      // Header, table, preview and footer when stacked.
-      rows: 5 + LIST_ROWS + 1 + PREVIEW_ROWS + 2,
+      // Header, filter, table, preview and footer when inline.
+      rows: 4 + 1 + 1 + INLINE_ROWS + 1 + PREVIEW_ROWS + 1,
     })
     return {}
   })
 
-  // The preview follows the focus ring: whichever seed it lands on.
+  // The ring walks the filter, the rows and the footer. Moving past the
+  // last row scrolls the list instead while there are seeds below it, and
+  // moving above the first row scrolls it back while there are seeds above.
   on('ui.focus', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    const target = e.element
+    if (e.origin.kind === 'person' && ringAt?.startsWith('row-')) {
+      const { matches, start } = await currentWindow($, pageRows)
+      const slot = Number(ringAt.slice('row-'.length))
+      if (target === RANDOM && slot === drawnRows - 1 && start + drawnRows < matches.length) {
+        await update($, offset, () => start + 1)
+        return { deny: 'scrolled the list down' }
+      }
+      if (target === FILTER && slot === 0 && start > 0) {
+        await update($, offset, () => start - 1)
+        return { deny: 'scrolled the list up' }
+      }
+    }
     const moved = await next(e)
-    const slug = e.element
-    if (moved.deny === undefined && slug !== undefined) {
-      const { seeds } = await read($, vault)
-      if (seeds.some(seed => seed.slug === slug)) await update($, highlight, () => slug)
+    if (moved.deny === undefined) {
+      ringAt = target
+      if (target?.startsWith('row-')) {
+        const slot = Number(target.slice('row-'.length))
+        await update($, cursor, () => slot)
+      }
     }
     return moved
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Markdown } = $.ui.resolve(e)
-    const { seeds, specs, features } = await read($, vault)
-    const current = await read($, highlight)
-    const index = Math.max(0, seeds.findIndex(seed => seed.slug === current))
-    const seed = seeds[index]
-    const bySlug = new Set(seeds.map(one => one.slug))
-
+    const elements = $.ui.resolve(e)
+    const { Box, Text, Button, Markdown } = elements
+    // Mobile draws no text field, so it browses without the filter.
+    const Input = 'Input' in elements ? elements.Input : undefined
     const width = e.props.bodyColumns
     const isWide = width >= SIDE_BY_SIDE
+    const rows = tableRows(e, isWide)
+    const { matches, seeds, query, start, shown, selected, match } = await currentWindow($, rows)
+    const { specs, features } = await read($, vault)
+    pageRows = rows
+    drawnRows = shown.length
+    const seed = match?.seed
+    const bySlug = new Set(seeds.map(one => one.slug))
+
     const tableWidth = isWide ? Math.floor(width * 0.55) : width
     const previewWidth = isWide ? width - tableWidth - 1 : width
 
@@ -335,7 +346,7 @@ export const register: Register = on => {
     const share = (n: number) => (n === 0 ? 0 : Math.max(1, Math.round((n / seeds.length) * barWidth)))
     const header = (
       <Box flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1}>
-        <Box flexDirection="row" gap={2}>
+        <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
           <Text bold color="claude">🌱 Seed vault</Text>
           <Text bold>{plural(seeds.length, 'seed')}</Text>
           {uncommitted > 0
@@ -359,14 +370,51 @@ export const register: Register = on => {
       </Box>
     )
 
-    // Table: a window of rows that keeps the selection in the middle, so
-    // the ring always has a neighbour to move to.
-    const col = columns(tableWidth - 2)
-    const start = Math.min(
-      Math.max(0, index - Math.floor(LIST_ROWS / 2)),
-      Math.max(0, seeds.length - LIST_ROWS),
+    const filterRow = Input && (
+      <Box flexDirection="row" gap={2} paddingX={1}>
+        <Box flexGrow={1}>
+          <Input
+            key={FILTER}
+            label="filter"
+            placeholder="fuzzy match slugs, or words in the seed"
+            submitLabel="brainstorm"
+            autoFocus
+            onInput={(value: string) => {
+              void update($, filter, () => value)
+              void update($, offset, () => 0)
+              void update($, cursor, () => 0)
+            }}
+            onSubmit={() => void brainstorm($, match?.seed)}
+          />
+        </Box>
+        <Text dimColor>
+          {query ? `${matches.length} of ${seeds.length}` : plural(seeds.length, 'seed')}
+        </Text>
+      </Box>
     )
-    const shown = seeds.slice(start, start + LIST_ROWS)
+
+    // Table: fixed row slots over a scrolling window of the filtered seeds.
+    const col = columns(tableWidth - 2)
+    const slugCell = (one: Match) => {
+      const text = fit(one.seed.slug, col.slug - 1)
+      if (one.hits.length === 0) return [text]
+      const hits = new Set(one.hits)
+      const parts: (string | RenderElement)[] = []
+      let run = ''
+      let isHit = false
+      const flush = () => {
+        if (run) parts.push(isHit ? <Text bold color="claude">{run}</Text> : run)
+        run = ''
+      }
+      ;[...text].forEach((char, i) => {
+        const hit = hits.has(i) && !(char === '…' && i === text.length - 1)
+        if (hit !== isHit) flush()
+        isHit = hit
+        run += char
+      })
+      flush()
+      return parts
+    }
     const table = (
       <Box flexDirection="column" width={tableWidth} paddingX={1}>
         <Text dimColor bold>
@@ -376,38 +424,36 @@ export const register: Register = on => {
           {col.rel > 0 ? fit('REL', col.rel) : ''}
           {col.umbrella > 0 ? fit('UMBRELLA', col.umbrella) : ''}
         </Text>
-        {shown.map(one => (
-          <Button
-            key={one.slug}
-            plain
-            autoFocus={one.slug === seed?.slug ? true : undefined}
-            onPress={() => void brainstorm($, one)}
-          >
-            {one.isUncommitted
+        {shown.map((one, slot) => (
+          <Button key={row(slot)} plain onPress={() => void brainstorm($, one.seed)}>
+            {one.seed.isUncommitted
               ? <Text color="warning">{fit('●', col.mark)}</Text>
-              : <Text dimColor>{fit('○', col.mark)}</Text>}
-            {fit(one.slug, col.slug - 1)}{' '}
+              : <Text dimColor>{fit(slot === selected ? '▌' : '○', col.mark)}</Text>}
+            {slugCell(one)}{' '}
             <Text
-              color={one.ageDays >= STALE_DAYS ? 'error' : one.ageDays >= FRESH_DAYS ? 'warning' : undefined}
-              dimColor={one.ageDays < FRESH_DAYS}
+              color={one.seed.ageDays >= STALE_DAYS ? 'error' : one.seed.ageDays >= FRESH_DAYS ? 'warning' : undefined}
+              dimColor={one.seed.ageDays < FRESH_DAYS}
             >
-              {fit(age(one.ageDays), col.age)}
+              {fit(age(one.seed.ageDays), col.age)}
             </Text>
-            {col.rel > 0 && (
-              <Text dimColor={one.related.length === 0}>
-                {fit(one.related.length === 0 ? '-' : String(one.related.length), col.rel)}
-              </Text>
-            )}
-            {col.umbrella > 0 && (
-              <Text color="suggestion">
-                {fit(one.stage ? `${one.stage.umbrella} ${one.stage.index}/${one.stage.stages.length}` : '', col.umbrella)}
-              </Text>
-            )}
+            {col.rel > 0
+              ? <Text dimColor={one.seed.related.length === 0}>
+                  {fit(one.seed.related.length === 0 ? '-' : String(one.seed.related.length), col.rel)}
+                </Text>
+              : ''}
+            {col.umbrella > 0
+              ? <Text color="suggestion">
+                  {fit(one.seed.stage ? `${one.seed.stage.umbrella} ${one.seed.stage.index}/${one.seed.stage.stages.length}` : '', col.umbrella)}
+                </Text>
+              : ''}
           </Button>
         ))}
-        {Array.from({ length: LIST_ROWS - shown.length }, () => <Text> </Text>)}
+        {shown.length === 0 && <Text dimColor>No seed matches "{query}".</Text>}
+        {Array.from({ length: Math.max(0, rows - Math.max(1, shown.length)) }, () => <Text> </Text>)}
         <Text dimColor>
-          {seeds.length > LIST_ROWS ? `${index + 1} of ${seeds.length}` : ' '}
+          {matches.length > shown.length
+            ? `${start + 1}-${start + shown.length} of ${matches.length}${start + shown.length < matches.length ? ', more below' : ''}`
+            : ' '}
         </Text>
       </Box>
     )
@@ -415,65 +461,71 @@ export const register: Register = on => {
     // Preview: the selected seed as a card.
     const stage = seed?.stage
     const behind = stage?.stages.slice(0, stage.index - 1).filter(one => !one.isShipped).length ?? 0
-    const preview = seed && (
+    const preview = (
       <Box
         flexDirection="column"
         borderStyle="round"
         borderColor="subtle"
         paddingX={1}
         width={previewWidth}
-        height={isWide ? LIST_ROWS + 2 : PREVIEW_ROWS}
+        height={isWide ? rows + 2 : PREVIEW_ROWS}
         overflow="hidden"
       >
-        <Box flexDirection="row" gap={2}>
-          <Text bold color="claude">{seed.slug}</Text>
-          {seed.isUncommitted
-            ? <Text color="warning">● uncommitted</Text>
-            : <Text dimColor>○ committed</Text>}
-        </Box>
-        <Text dimColor>
-          {seed.created ? `created ${seed.created}` : 'no created date'} · {age(seed.ageDays)} · {plural(seed.words, 'word')}
-        </Text>
-        {stage && (
-          <Box flexDirection="column" marginTop={1}>
-            <Text>
-              <Text color="suggestion">stage {stage.index} of {stage.stages.length}</Text>
-              <Text dimColor> in umbrella </Text>
-              <Text bold>{stage.umbrella}</Text>
-            </Text>
-            <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
-              {stage.stages.map((one, i) =>
-                one.slug === seed.slug
-                  ? <Text bold color="claude">● {one.slug}</Text>
-                  : one.isShipped
-                    ? <Text color="success">✓ {one.slug}</Text>
-                    : <Text dimColor>{i + 1}. {one.slug}</Text>,
+        {seed
+          ? (
+            <Box flexDirection="column">
+              <Box flexDirection="row" gap={2}>
+                <Text bold color="claude">{seed.slug}</Text>
+                {seed.isUncommitted
+                  ? <Text color="warning">● uncommitted</Text>
+                  : <Text dimColor>○ committed</Text>}
+              </Box>
+              <Text dimColor>
+                {seed.created ? `created ${seed.created}` : 'no created date'} · {age(seed.ageDays)} · {plural(seed.words, 'word')}
+              </Text>
+              {stage && (
+                <Box flexDirection="column" marginTop={1}>
+                  <Text>
+                    <Text color="suggestion">stage {stage.index} of {stage.stages.length}</Text>
+                    <Text dimColor> in umbrella </Text>
+                    <Text bold>{stage.umbrella}</Text>
+                  </Text>
+                  <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+                    {stage.stages.map((one, i) =>
+                      one.slug === seed.slug
+                        ? <Text bold color="claude">● {one.slug}</Text>
+                        : one.isShipped
+                          ? <Text color="success">✓ {one.slug}</Text>
+                          : <Text dimColor>{i + 1}. {one.slug}</Text>,
+                    )}
+                  </Box>
+                  {behind > 0 && (
+                    <Text color="warning">{plural(behind, 'earlier stage')} not shipped yet</Text>
+                  )}
+                </Box>
               )}
+              {seed.related.length > 0 && (
+                <Box flexDirection="row" flexWrap="wrap" columnGap={1} marginTop={1}>
+                  <Text dimColor>related</Text>
+                  {seed.related.map(other =>
+                    bySlug.has(other)
+                      ? <Text color="suggestion">{other}</Text>
+                      : <Text dimColor strikethrough>{other}</Text>,
+                  )}
+                </Box>
+              )}
+              <Text dimColor>{'─'.repeat(Math.max(0, previewWidth - 4))}</Text>
+              <Markdown text={unwrap(seed.body) || '_(empty seed)_'} />
             </Box>
-            {behind > 0 && (
-              <Text color="warning">{plural(behind, 'earlier stage')} not shipped yet</Text>
-            )}
-          </Box>
-        )}
-        {seed.related.length > 0 && (
-          <Box flexDirection="row" flexWrap="wrap" columnGap={1} marginTop={1}>
-            <Text dimColor>related</Text>
-            {seed.related.map(other =>
-              bySlug.has(other)
-                ? <Text color="suggestion">{other}</Text>
-                : <Text dimColor strikethrough>{other}</Text>,
-            )}
-          </Box>
-        )}
-        <Text dimColor>{'─'.repeat(Math.max(0, previewWidth - 4))}</Text>
-        <Markdown text={seed.body || '_(empty seed)_'} />
+          )
+          : <Text dimColor>Nothing to preview.</Text>}
       </Box>
     )
 
     const footer = (
       <Box flexDirection="row" gap={2} paddingX={1}>
-        <Text dimColor>up/down move · enter brainstorm · esc close</Text>
-        <Button key="random" plain hotkey="r" onPress={() => void pickRandom($)}>
+        <Text dimColor>type to filter · up/down move · enter brainstorm · esc close</Text>
+        <Button key={RANDOM} plain dimColor onPress={() => void pickRandom($)}>
           random
         </Button>
       </Box>
@@ -482,6 +534,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {header}
+        {filterRow}
         <Box flexDirection={isWide ? 'row' : 'column'} gap={isWide ? 1 : 0}>
           {table}
           {preview}

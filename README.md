@@ -121,7 +121,8 @@ On both hosts, sdlight also adds:
 
 On Pi these come from an extension. On Claude Code they come from a mod,
 the plugin's hooks module, which needs a Claude Code version with mod
-support.
+support. There `/browse-seeds` also shows vault stats, each seed's age,
+related seeds and umbrella stage, and filters the list as you type.
 
 ## Documentation
 
