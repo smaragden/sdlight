@@ -48,6 +48,8 @@ declare module 'claude-code' {
       offset: number
       /** Which drawn row the browse pane's selection is on. */
       cursor: number
+      /** Slug of the seed the pane asks to confirm brainstorming, or ''. */
+      confirming: string
     }
   }
 }

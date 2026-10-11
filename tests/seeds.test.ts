@@ -119,7 +119,7 @@ describe('seeds', () => {
     }
   })
 
-  test('pressing a seed brainstorms it', async ($, on) => {
+  test('pressing a seed asks first, and Brainstorm starts it', async ($, on) => {
     const seen = host(on)
     await $.command.run({ ...RUN, command: 'browse-seeds' })
     const ui = await $.ui.mount({
@@ -130,10 +130,30 @@ describe('seeds', () => {
       props: paneProps(120),
     })
     await ui.press({ key: 'row-1' })
-    expect(seen.runs.at(-1)).toBe('sdlight:sdlc-brainstorm docs/sdlight/seeds/beta.md')
+    expect(seen.runs).toEqual([])
+    expect(await ui.find({ type: 'Text', text: /Start brainstorming beta\?/ })).toBeDefined()
+    await ui.press({ key: 'confirm-brainstorm' })
+    expect(seen.runs).toEqual(['sdlight:sdlc-brainstorm docs/sdlight/seeds/beta.md'])
   })
 
-  test('the filter narrows the table and enter brainstorms the top match', async ($, on) => {
+  test('Cancel drops the confirmation and starts nothing', async ($, on) => {
+    const seen = host(on)
+    await $.command.run({ ...RUN, command: 'browse-seeds' })
+    const ui = await $.ui.mount({
+      plugin: 'sdlight',
+      surface: 'terminal',
+      component: 'Pane',
+      requestId: PANE,
+      props: paneProps(120),
+    })
+    await ui.press({ key: 'row-0' })
+    await ui.press({ key: 'cancel-brainstorm' })
+    expect(seen.runs).toEqual([])
+    expect(await ui.find({ type: 'Button', key: 'confirm-brainstorm' })).toBeUndefined()
+    expect(await ui.find({ type: 'Button', key: 'random' })).toBeDefined()
+  })
+
+  test('the filter narrows the table and enter asks to brainstorm the top match', async ($, on) => {
     const seen = host(on)
     await $.command.run({ ...RUN, command: 'browse-seeds' })
     const ui = await $.ui.mount({
@@ -148,7 +168,9 @@ describe('seeds', () => {
     expect(await ui.find({ type: 'Button', key: 'row-1' })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: '1 of 2' })).toBeDefined()
     await ui.input({ key: 'filter', text: 'bt' })
-    expect(seen.runs.at(-1)).toBe('sdlight:sdlc-brainstorm docs/sdlight/seeds/beta.md')
+    expect(seen.runs).toEqual([])
+    await ui.press({ key: 'confirm-brainstorm' })
+    expect(seen.runs).toEqual(['sdlight:sdlc-brainstorm docs/sdlight/seeds/beta.md'])
   })
 
   test('moving past the last row scrolls the list', async ($, on) => {

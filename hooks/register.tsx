@@ -15,6 +15,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const PANE = 'sdlight-seeds'
 const FILTER = 'filter'
 const RANDOM = 'random'
+const CONFIRM = 'confirm-brainstorm'
+const CANCEL = 'cancel-brainstorm'
 const row = (slot: number) => `row-${slot}`
 // Rows the preview takes when stacked under the table. Fixed so the pane
 // keeps its height as you move between seeds of different lengths.
@@ -35,6 +37,7 @@ const vault = atom({ plugin: 'sdlight', key: 'vault' } as const, {
 const filter = atom({ plugin: 'sdlight', key: 'filter' } as const, '')
 const offset = atom({ plugin: 'sdlight', key: 'offset' } as const, 0)
 const cursor = atom({ plugin: 'sdlight', key: 'cursor' } as const, 0)
+const confirming = atom({ plugin: 'sdlight', key: 'confirming' } as const, '')
 
 // The rows are drawn under fixed keys (row-0, row-1, ...) and the list
 // scrolls under them, so the focus ring never chases a row that moved. The
@@ -44,6 +47,8 @@ const cursor = atom({ plugin: 'sdlight', key: 'cursor' } as const, 0)
 let drawnRows = 0
 let pageRows = INLINE_ROWS
 let ringAt: string | undefined
+// Where the ring was when the confirmation took it, to hand it back on Cancel.
+let ringBeforeConfirm: string | undefined
 
 /** The .md files in a vault directory, sorted. [] when it is missing. */
 async function markdownFiles($: EngineInterface, dir: string) {
@@ -167,9 +172,41 @@ async function currentWindow($: EngineInterface, rows: number) {
   return { matches, seeds, query, ...windowOf(matches, at, slot, rows) }
 }
 
-/** Close the browser and start a brainstorm on the chosen seed. */
-async function brainstorm($: EngineInterface, seed: Seed | undefined): Promise<void> {
+/**
+ * Move the pane's focus ring, best effort: a site not holding the keys
+ * refuses, and a surface without a ring (the test kit) has nothing to move.
+ */
+async function focusOn($: EngineInterface, key: string): Promise<void> {
+  try {
+    await $.ui.focus({ requestId: PANE, key })
+  } catch {
+    // Nothing to do: the selection state is already right.
+  }
+}
+
+/**
+ * Ask before brainstorming: the footer turns into a confirmation for the
+ * seed, and the ring moves onto its Brainstorm button.
+ */
+async function askBrainstorm($: EngineInterface, seed: Seed | undefined): Promise<void> {
   if (!seed) return
+  ringBeforeConfirm = ringAt
+  await update($, confirming, () => seed.slug)
+  await focusOn($, CONFIRM)
+}
+
+/** Drop the confirmation and hand the ring back where it was. */
+async function cancelBrainstorm($: EngineInterface): Promise<void> {
+  await update($, confirming, () => '')
+  if (ringBeforeConfirm) await focusOn($, ringBeforeConfirm)
+}
+
+/** Close the browser and start a brainstorm on the confirmed seed. */
+async function brainstorm($: EngineInterface): Promise<void> {
+  const slug = await read($, confirming)
+  const seed = (await read($, vault)).seeds.find(one => one.slug === slug)
+  if (!seed) return
+  await update($, confirming, () => '')
   await $.ui.close({ id: PANE })
   // The skill is listed as a slash command, namespaced by the plugin.
   const commands = await $.command.list()
@@ -187,7 +224,7 @@ async function pickRandom($: EngineInterface): Promise<void> {
   const start = clamp(pick - Math.floor(pageRows / 2), 0, Math.max(0, matches.length - pageRows))
   await update($, offset, () => start)
   await update($, cursor, () => pick - start)
-  await $.ui.focus({ requestId: PANE, key: row(pick - start) })
+  await focusOn($, row(pick - start))
 }
 
 /** `text` cut or padded to exactly `width` cells. */
@@ -270,6 +307,7 @@ export const register: Register = on => {
     await update($, filter, () => '')
     await update($, offset, () => 0)
     await update($, cursor, () => 0)
+    await update($, confirming, () => '')
     ringAt = FILTER
     await $.ui.open({
       id: PANE,
@@ -283,7 +321,8 @@ export const register: Register = on => {
     return {}
   })
 
-  // The ring walks the filter, the rows and the footer. Moving past the
+  // The ring walks the filter, the rows and the footer (or the confirmation
+  // in its place). Moving past the
   // last row scrolls the list instead while there are seeds below it, and
   // moving above the first row scrolls it back while there are seeds above.
   on('ui.focus', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
@@ -291,7 +330,8 @@ export const register: Register = on => {
     if (e.origin.kind === 'person' && ringAt?.startsWith('row-')) {
       const { matches, start } = await currentWindow($, pageRows)
       const slot = Number(ringAt.slice('row-'.length))
-      if (target === RANDOM && slot === drawnRows - 1 && start + drawnRows < matches.length) {
+      const afterRows = (await read($, confirming)) ? CONFIRM : RANDOM
+      if (target === afterRows && slot === drawnRows - 1 && start + drawnRows < matches.length) {
         await update($, offset, () => start + 1)
         return { deny: 'scrolled the list down' }
       }
@@ -380,11 +420,12 @@ export const register: Register = on => {
             submitLabel="brainstorm"
             autoFocus
             onInput={(value: string) => {
+              void update($, confirming, () => '')
               void update($, filter, () => value)
               void update($, offset, () => 0)
               void update($, cursor, () => 0)
             }}
-            onSubmit={() => void brainstorm($, match?.seed)}
+            onSubmit={() => void askBrainstorm($, match?.seed)}
           />
         </Box>
         <Text dimColor>
@@ -425,7 +466,7 @@ export const register: Register = on => {
           {col.umbrella > 0 ? fit('UMBRELLA', col.umbrella) : ''}
         </Text>
         {shown.map((one, slot) => (
-          <Button key={row(slot)} plain onPress={() => void brainstorm($, one.seed)}>
+          <Button key={row(slot)} plain onPress={() => void askBrainstorm($, one.seed)}>
             {one.seed.isUncommitted
               ? <Text color="warning">{fit('●', col.mark)}</Text>
               : <Text dimColor>{fit(slot === selected ? '▌' : '○', col.mark)}</Text>}
@@ -522,9 +563,22 @@ export const register: Register = on => {
       </Box>
     )
 
-    const footer = (
+    const asking = await read($, confirming)
+    const footer = asking ? (
       <Box flexDirection="row" gap={2} paddingX={1}>
-        <Text dimColor>type to filter · up/down move · enter brainstorm · esc close</Text>
+        <Text>
+          <Text color="warning">●</Text> Start brainstorming <Text bold color="claude">{asking}</Text>?
+        </Text>
+        <Button key={CONFIRM} variant="primary" onPress={() => void brainstorm($)}>
+          Brainstorm
+        </Button>
+        <Button key={CANCEL} onPress={() => void cancelBrainstorm($)}>
+          Cancel
+        </Button>
+      </Box>
+    ) : (
+      <Box flexDirection="row" gap={2} paddingX={1}>
+        <Text dimColor>type to filter · up/down move · enter choose · esc close</Text>
         <Button key={RANDOM} plain dimColor onPress={() => void pickRandom($)}>
           random
         </Button>

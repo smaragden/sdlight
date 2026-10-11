@@ -117,7 +117,7 @@ On both hosts, sdlight also adds:
 - a status line with the number of seeds and how many are uncommitted,
 - `/seeds` to list uncommitted seeds,
 - `/browse-seeds` to scroll through seeds, jump to a random one, and start
-  a brainstorm on it.
+  a brainstorm on it once you confirm.
 
 On Pi these come from an extension. On Claude Code they come from a mod,
 the plugin's hooks module, which needs a Claude Code version with mod
