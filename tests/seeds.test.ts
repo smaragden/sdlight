@@ -205,6 +205,25 @@ describe('seeds', () => {
     expect((await focus('filter')).deny).toBeDefined()
     expect((await ui.find({ type: 'Button', key: 'row-0' }))?.text).toMatch('seed-00')
   })
+  test('the table fits the pane body, so the pane never scrolls', async ($, on) => {
+    const many: Record<string, string> = {}
+    for (let i = 0; i < 40; i++) many[`docs/sdlight/seeds/s-${i}.md`] = `---\nseed: s-${i}\n---\n\nIdea.\n`
+    host(on, many)
+    await $.command.run({ ...RUN, command: 'browse-seeds' })
+    // Stacked: 8 rows of chrome, the preview takes 40% of the rest.
+    for (const [bodyRows, tableRows] of [[30, 14], [20, 7]] as const) {
+      const ui = await $.ui.mount({
+        plugin: 'sdlight',
+        surface: 'terminal',
+        component: 'Pane',
+        requestId: PANE,
+        props: { ...paneProps(80), scroll: { offset: 0, bodyRows } },
+      })
+      const rows = (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('row-'))
+      expect(rows).toHaveLength(tableRows)
+      await ui.unmount()
+    }
+  })
 })
 
 describe('vault', () => {

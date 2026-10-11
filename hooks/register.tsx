@@ -29,10 +29,10 @@ const RANDOM = 'random'
 const CONFIRM = 'confirm-brainstorm'
 const CANCEL = 'cancel-brainstorm'
 const row = (slot: number) => `row-${slot}`
-// Rows the preview takes when stacked under the table. Fixed so the pane
-// keeps its height as you move between seeds of different lengths.
+// Most rows the preview takes when stacked under the table. Fixed so the
+// pane keeps its height as you move between seeds of different lengths.
 const PREVIEW_ROWS = 14
-// Table rows when the pane sits inline above the prompt rather than docked.
+// Table rows the pane asks for when it opens inline above the prompt.
 const INLINE_ROWS = 8
 // From this many body columns the preview sits beside the table.
 const SIDE_BY_SIDE = 110
@@ -264,13 +264,18 @@ function columns(width: number) {
   return { mark, slug, age: ageCol, rel, umbrella }
 }
 
-/** How many table rows fit: the dock's height, less the rest of the pane. */
-function tableRows(e: RenderInput<'Pane'>, isWide: boolean): number {
-  if (e.props.placement !== 'dock') return INLINE_ROWS
-  // Header (4), filter (1), table head (1), position (1), footer (1), the
-  // pane's frame (2) and the prompt beneath (6).
-  const chrome = 16 + (isWide ? 0 : PREVIEW_ROWS)
-  return clamp((e.viewport?.rows ?? 40) - chrome, 6, 60)
+/**
+ * How tall the table and the stacked preview are: the rows the pane's body
+ * holds, less the header (4), the filter (1), the table's head and position
+ * lines (2) and the footer (1). Never taller than the body: a pane whose
+ * content overflows scrolls, and its scrolling takes the arrow keys away
+ * from the list. A short pane shrinks the preview before the table.
+ */
+function layoutOf(e: RenderInput<'Pane'>, isWide: boolean, hasFilter: boolean) {
+  const room = e.props.scroll.bodyRows - 7 - (hasFilter ? 1 : 0)
+  if (isWide) return { rows: Math.max(3, room), previewRows: Math.max(3, room) + 2 }
+  const previewRows = clamp(Math.floor(room * 0.4), 5, PREVIEW_ROWS)
+  return { rows: Math.max(3, room - previewRows), previewRows }
 }
 
 
@@ -574,7 +579,7 @@ export const register: Register = on => {
     const Input = 'Input' in elements ? elements.Input : undefined
     const width = e.props.bodyColumns
     const isWide = width >= SIDE_BY_SIDE
-    const rows = tableRows(e, isWide)
+    const { rows, previewRows } = layoutOf(e, isWide, Input !== undefined)
     const { matches, seeds, query, start, shown, selected, match } = await currentWindow($, rows)
     const { specs, features } = await read($, vault)
     pageRows = rows
@@ -598,31 +603,30 @@ export const register: Register = on => {
     const fresh = seeds.filter(one => one.ageDays < FRESH_DAYS).length
     const stale = seeds.filter(one => one.ageDays >= STALE_DAYS).length
     const aging = seeds.length - fresh - stale
-    const barWidth = Math.max(10, Math.min(40, width - 40))
+    const barWidth = clamp(width - 40, 10, 40)
     const share = (n: number) => (n === 0 ? 0 : Math.max(1, Math.round((n / seeds.length) * barWidth)))
     const header = (
       <Box flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1}>
-        <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
-          <Text bold color="claude">🌱 Seed vault</Text>
-          <Text bold>{plural(seeds.length, 'seed')}</Text>
+        {/* Two lines that cut rather than wrap, so the layout's count holds. */}
+        <Text wrap="truncate-end">
+          <Text bold color="claude">🌱 Seed vault</Text>{'  '}
+          <Text bold>{plural(seeds.length, 'seed')}</Text>{'  '}
           {uncommitted > 0
             ? <Text color="warning">● {uncommitted} uncommitted</Text>
-            : <Text color="success">all committed</Text>}
-          {staged > 0 && <Text color="suggestion">{plural(staged, 'umbrella stage')}</Text>}
-          <Text dimColor>{plural(links, 'related link')}</Text>
-          <Text dimColor>{plural(specs, 'spec')} open · {features} shipped</Text>
-        </Box>
-        <Box flexDirection="row" gap={2}>
-          <Text>
-            <Text color="success">{'█'.repeat(share(fresh))}</Text>
-            <Text color="warning">{'█'.repeat(share(aging))}</Text>
-            <Text color="error">{'█'.repeat(share(stale))}</Text>
-          </Text>
+            : <Text color="success">all committed</Text>}{'  '}
+          {staged > 0 ? <Text color="suggestion">{plural(staged, 'umbrella stage')}{'  '}</Text> : ''}
+          <Text dimColor>{plural(links, 'related link')}  {plural(specs, 'spec')} open · {features} shipped</Text>
+        </Text>
+        <Text wrap="truncate-end">
+          <Text color="success">{'█'.repeat(share(fresh))}</Text>
+          <Text color="warning">{'█'.repeat(share(aging))}</Text>
+          <Text color="error">{'█'.repeat(share(stale))}</Text>
+          {'  '}
           <Text dimColor>
             <Text color="success">■</Text> fresh {fresh}  <Text color="warning">■</Text> aging {aging}
             {'  '}<Text color="error">■</Text> stale {stale}
           </Text>
-        </Box>
+        </Text>
       </Box>
     )
 
@@ -725,7 +729,7 @@ export const register: Register = on => {
         borderColor="subtle"
         paddingX={1}
         width={previewWidth}
-        height={isWide ? rows + 2 : PREVIEW_ROWS}
+        height={previewRows}
         overflow="hidden"
       >
         {seed
