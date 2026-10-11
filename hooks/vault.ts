@@ -34,13 +34,16 @@ export function splitFrontmatter(content: string): { fields: Map<string, string[
   return { fields, body: content.slice(match[0].length).trim() }
 }
 
-/** The slugs an umbrella spec's Stages section lists, in order. */
+/**
+ * The slugs an umbrella spec's Stages section lists, in order: one per
+ * line, bare or as a numbered or bulleted item, in backticks or not.
+ */
 export function parseStages(spec: string): string[] {
   const section = spec.match(/^## Stages[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)
   if (!section) return []
   const slugs: string[] = []
   for (const line of section[1]!.split('\n')) {
-    const item = line.match(/^\s*\d+\.\s+`?([\w.-]+)`?/)
+    const item = line.match(/^\s*(?:\d+[.)]\s+|[-*+]\s+)?`?([a-z0-9][\w.-]*)`?\s*$/)
     if (item) slugs.push(item[1]!)
   }
   return slugs

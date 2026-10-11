@@ -1,0 +1,209 @@
+import { describe, expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+import {
+  barSpans,
+  countSteps,
+  gateOf,
+  segmentWidths,
+  shippedFrom,
+  slugFromArgs,
+  stepFromArgs,
+  verdictOf,
+} from '../hooks/progress'
+import { parseStages } from '../hooks/vault'
+
+const RUN = {
+  args: '',
+  origin: { kind: 'composer' },
+  presentation: { isFullscreen: true, columns: 160 },
+} as const
+const BAND = {
+  hasSurvey: false,
+  isWorking: false,
+  maxRows: 6,
+  bodyColumns: 81,
+  scroll: { offset: 0, bodyRows: 6 },
+  view: {},
+} as const
+const PANE = {
+  title: 'Progress',
+  isFocused: false,
+  bodyColumns: 100,
+  placement: 'dock',
+  scroll: { offset: 0, bodyRows: 40 },
+  view: {},
+} as const
+
+const PLAN = `---
+plan: big-feature
+---
+
+# Plan: Big feature
+
+## Steps
+
+1. **One.** Do it.
+2. **Two.** Do it.
+3. **Three.** Do it.
+4. **Four.** Do it.
+5. **Five.** Do it.
+
+## Decisions
+`
+
+// On branch big-feature: its plan is committed with two code commits
+// after it. small-idea has a spec and no plan; holdouts is an umbrella
+// whose first stage has shipped.
+const FILES: Record<string, string> = {
+  'docs/sdlight/seeds/a.md': '---\nseed: a\n---\n\nA.\n',
+  'docs/sdlight/specs/big-feature.md': '# Spec: Big\n',
+  'docs/sdlight/specs/small-idea.md': '# Spec: Small\n',
+  'docs/sdlight/specs/holdouts.md': '# Spec: Holdouts\n\n## Stages\n\n1. matte\n2. catcher\n',
+  'docs/sdlight/plans/big-feature.md': PLAN,
+  'docs/sdlight/plans/matte.md': PLAN,
+  'docs/sdlight/features/matte.md': '# Matte\n',
+}
+
+/** The vault above, git on `branch` (big-feature), a store in memory. */
+function host(on: On, branch = 'big-feature') {
+  const seen = { opened: [] as string[] }
+  mock.store(on)
+  on('session.cwd', async () => ({ value: '/work/project' }))
+  on('fs.list', async (_$, e) => ({
+    value: Object.keys(FILES)
+      .filter(path => e.path.endsWith(path.slice(0, path.lastIndexOf('/'))))
+      .map(path => ({
+        name: path.slice(path.lastIndexOf('/') + 1),
+        kind: 'file' as const,
+        size: 0,
+        mtimeMs: 0,
+        isLink: false,
+      })),
+  }))
+  on('fs.read', async (_$, e) => ({
+    value: Object.entries(FILES).find(([path]) => e.path.endsWith(path))?.[1] ?? '',
+  }))
+  on('process.run', async (_$, e) => {
+    const args = e.argv.slice(1).join(' ')
+    const stdout =
+      args === 'branch --show-current' ? `${branch}\n`
+      : args.startsWith('log --diff-filter=A --format=%x01%cs') ? '\x012026-10-01\n\ndocs/sdlight/features/matte.md\n'
+      : args.startsWith('log -1 --format=%H --diff-filter=A HEAD -- docs/sdlight/plans/big-feature.md') ? 'abc123\n'
+      : args.startsWith('rev-list --count') ? '2\n'
+      : ''
+    return {
+      value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+    }
+  })
+  on('ui.open', async (_$, e) => {
+    seen.opened.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  return seen
+}
+
+describe('progress board and band', () => {
+  test('/progress opens a board of the workflow', async ($, on) => {
+    const seen = host(on)
+    await $.command.run({ ...RUN, command: 'progress' })
+    expect(seen.opened).toEqual(['sdlight-progress'])
+    const ui = await $.ui.mount({
+      plugin: 'sdlight',
+      surface: 'terminal',
+      component: 'Pane',
+      requestId: 'sdlight-progress',
+      props: PANE,
+    })
+    expect(await ui.find({ type: 'Text', text: '1 awaiting a plan' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '1 in flight' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'building, step 3 of 5' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '1 of 2 stages shipped' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'spec ready, say "plan small-idea"' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '2026-10-01' })).toBeDefined()
+  })
+
+  test('the band shows the checked-out feature as a bar', async ($, on) => {
+    host(on)
+    await $.command.run({ ...RUN, command: 'progress' })
+    const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+    // spec, plan and review behind it (3 of 10), build 2 of 5 steps (2 of 10).
+    expect(await band.find({ type: 'Text', text: '50%' })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: 'building, step 3 of 5' })).toBeDefined()
+  })
+
+  // The band reads the verdict back from the store, through the board.
+  test('a step review verdict is kept and shows on the band', async ($, on) => {
+    host(on)
+    on('tool.call', { tool: 'Skill' }, async () => ({ result: undefined, text: 'FAIL\n1. tests missing' }))
+    await $.command.run({ ...RUN, command: 'progress' })
+    await $.tool.call({
+      tool: 'Skill',
+      tool_use_id: 'toolu_1',
+      skill: 'sdlight:sdlc-step-review',
+      args: 'docs/sdlight/plans/big-feature.md step 3',
+    })
+    const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+    expect(await band.find({ type: 'Text', text: /step 3 FAIL/ })).toBeDefined()
+  })
+
+  test('nothing under way leaves the band to others', async ($, on) => {
+    host(on, 'main')
+    on('ui.render', { component: 'AbovePrompt' }, async ($, e) => $.ui.resolve(e).Box({}))
+    await $.command.run({ ...RUN, command: 'progress' })
+    const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+    expect(await band.find({ type: 'Text', text: /%$/ })).toBeUndefined()
+  })
+})
+
+describe('progress helpers', () => {
+  test('skill names map to gates, plugin prefix or not', () => {
+    expect(gateOf('sdlight:sdlc-step-review')).toBe('step-review')
+    expect(gateOf('sdlc-plan')).toBe('plan')
+    expect(gateOf('commit')).toBeUndefined()
+  })
+
+  test('a verdict is the first line that leads with one', () => {
+    expect(verdictOf('PASS')).toBe('PASS')
+    expect(verdictOf('Checked the diff.\n**GAPS**\n- check 2')).toBe('GAPS')
+    expect(verdictOf('Nothing to say about a PASSING test')).toBeUndefined()
+  })
+
+  test('arguments name a slug by path or by a known slug, and a step', () => {
+    expect(slugFromArgs('review docs/sdlight/plans/big-feature.md', [])).toBe('big-feature')
+    expect(slugFromArgs('plan big-feature please', ['big', 'big-feature'])).toBe('big-feature')
+    expect(slugFromArgs('nothing here', ['big'])).toBeUndefined()
+    expect(stepFromArgs('plan x, Step 4')).toBe(4)
+  })
+
+  test('an umbrella lists its stages bare, numbered or bulleted', () => {
+    expect(parseStages('## Stages\nholdout-matte\nholdout-background\n\n## Acceptance criteria\n1. Matte additivity: x\n')).toEqual([
+      'holdout-matte',
+      'holdout-background',
+    ])
+    expect(parseStages('## Stages\n\n1. `a`\n- b\n\nSome prose here.\n')).toEqual(['a', 'b'])
+  })
+
+  test('steps are counted in either plan style', () => {
+    expect(countSteps(PLAN)).toBe(5)
+    expect(countSteps('## Steps\n\n### Step 1. A\n\n### Step 2. B\n\n## Risks\n1. **Not a step**\n')).toBe(2)
+    expect(countSteps('# No steps')).toBe(0)
+  })
+
+  test('shipped dates come from the latest add of each feature doc', () => {
+    const log = '\x012026-10-05\n\ndocs/sdlight/features/b.md\n\x012026-09-01\n\ndocs/sdlight/features/a.md\ndocs/sdlight/features/b.md\n'
+    expect(shippedFrom(log)).toEqual([
+      { slug: 'b', date: '2026-10-05' },
+      { slug: 'a', date: '2026-09-01' },
+    ])
+  })
+
+  test('the bar fills exactly its width', () => {
+    for (const width of [10, 37, 80, 123]) {
+      expect(segmentWidths(width).reduce((sum, w) => sum + w, 0)).toBe(width)
+      const spans = barSpans('build', 5, 2, width)
+      expect(spans.map(span => span.text).join('')).toHaveLength(width)
+    }
+    expect(barSpans('spec', 0, 0, 10).map(span => span.tone)).toEqual(['current', 'ahead'])
+  })
+})

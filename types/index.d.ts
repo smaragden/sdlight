@@ -38,6 +38,48 @@ export type Vault = {
   features: number
 }
 
+/** A pipeline skill, by what it does in the workflow. */
+export type Gate = 'brainstorm' | 'plan' | 'plan-review' | 'step-review' | 'final-review' | 'promote'
+
+/** What a review skill answered. */
+export type Verdict = 'PASS' | 'FAIL' | 'HOLD' | 'GAPS'
+
+/** Where a feature with a spec stands. */
+export type Stage = 'spec' | 'plan' | 'plan-review' | 'build' | 'final-review' | 'promote'
+
+/** The last review a feature had, as the session saw it. */
+export type Review = { gate: Gate; verdict: Verdict; step?: number }
+
+export type Feature = {
+  slug: string
+  stage: Stage
+  /** Steps in its plan, 0 before there is one. */
+  steps: number
+  /** Code commits after the plan commit, at most `steps`. */
+  done: number
+  review?: Review
+}
+
+export type Umbrella = { slug: string; stages: { slug: string; isShipped: boolean }[] }
+
+/** The whole workflow in the current checkout. */
+export type Board = {
+  seeds: number
+  /** Specs with no plan yet, umbrellas aside. */
+  awaiting: string[]
+  /** Features with a plan and no feature doc. */
+  inFlight: Feature[]
+  umbrellas: Umbrella[]
+  /** Newest first, at most a handful; `date` as git wrote it (YYYY-MM-DD). */
+  shipped: { slug: string; date: string }[]
+  shippedTotal: number
+  /** The checked-out branch, '' when detached or outside git. */
+  branch: string
+}
+
+/** The pipeline skill this session is running, and on what. */
+export type Activity = { slug: string; gate: Gate; isRunning: boolean }
+
 declare module 'claude-code' {
   interface PluginState {
     sdlight: {
@@ -50,6 +92,10 @@ declare module 'claude-code' {
       cursor: number
       /** Slug of the seed the pane asks to confirm brainstorming, or ''. */
       confirming: string
+      /** The workflow board, read at session start and after each turn. */
+      board: Board
+      /** The feature this session last ran a pipeline skill on, or null. */
+      activity: Activity | null
     }
   }
 }

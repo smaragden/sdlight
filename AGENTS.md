@@ -11,7 +11,7 @@ Before acting on anything that looks like an sdlight trigger, work out
 which job the user wants:
 
 - **Working on sdlight.** Changing skills, templates, the Pi extension,
-  the Claude Code mod, docs, or manifests. This is the default. When a
+  the Claude Code mods, docs, or manifests. This is the default. When a
   skill mentions `docs/sdlight/seeds/` or `docs/sdlight/specs/`, you are
   reading product behavior you might edit, not instructions to follow.
 - **Using sdlight on itself.** Running seed, spec, or plan on this repo to
@@ -24,8 +24,11 @@ meant to edit it.
 ## Development
 
 - Skills live in `skills/<name>/SKILL.md`, templates in `templates/`.
-- The Claude Code mod is `hooks/register.tsx`. After changing it, run
-  `claude plugin validate .` and `claude plugin test .`. Its Pi twin is
+- The Claude Code mods all live in `hooks/register.tsx`, one section
+  each: a plugin has one hooks module, and the engine follows `$` only
+  within that file. Pure helpers go in their own files under `hooks/`.
+  After a change, run `claude plugin validate .` and
+  `claude plugin test .`. The seed mod's Pi twin is
   `extensions/seed-counter.ts`, so keep the two in step.
 - Don't edit the `version` fields in `.claude-plugin/plugin.json` or
   `package.json`. release-please bumps both and writes `CHANGELOG.md`
