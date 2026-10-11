@@ -65,13 +65,16 @@ const FILES: Record<string, string> = {
   'docs/sdlight/features/matte.md': '# Matte\n',
 }
 
-/** The vault above, git on `branch` (big-feature), a store in memory. */
-function host(on: On, branch = 'big-feature') {
+/**
+ * The vault above (or `files`, which a test may change as it goes), git on
+ * `branch` (big-feature), a store in memory.
+ */
+function host(on: On, branch = 'big-feature', files: Record<string, string> = FILES) {
   const seen = { opened: [] as string[] }
   mock.store(on)
   on('session.cwd', async () => ({ value: '/work/project' }))
   on('fs.list', async (_$, e) => ({
-    value: Object.keys(FILES)
+    value: Object.keys(files)
       .filter(path => e.path.endsWith(path.slice(0, path.lastIndexOf('/'))))
       .map(path => ({
         name: path.slice(path.lastIndexOf('/') + 1),
@@ -82,7 +85,7 @@ function host(on: On, branch = 'big-feature') {
       })),
   }))
   on('fs.read', async (_$, e) => ({
-    value: Object.entries(FILES).find(([path]) => e.path.endsWith(path))?.[1] ?? '',
+    value: Object.entries(files).find(([path]) => e.path.endsWith(path))?.[1] ?? '',
   }))
   on('process.run', async (_$, e) => {
     const args = e.argv.slice(1).join(' ')
@@ -145,6 +148,53 @@ describe('progress board and band', () => {
     })
     const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
     expect(await band.find({ type: 'Text', text: /step 3 FAIL/ })).toBeDefined()
+  })
+
+  // A feature promoted by hand, its spec gone and its feature doc written,
+  // leaves the band even though no promote skill ran.
+  test('a feature promoted without the promote skill leaves the band', async ($, on) => {
+    const files = { ...FILES }
+    host(on, 'main', files)
+    on('ui.render', { component: 'AbovePrompt' }, async ($, e) => $.ui.resolve(e).Box({}))
+    on('tool.call', { tool: 'Skill' }, async () => ({ result: undefined, text: 'Launched in the background' }))
+    on('tool.call', { tool: 'Bash' }, async () => ({
+      result: { stdout: '', stderr: '', interrupted: false },
+      text: '',
+    }))
+    await $.command.run({ ...RUN, command: 'progress' })
+    await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_1', skill: 'sdlight:sdlc-final-review', args: 'big-feature' })
+    const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+    expect(await band.find({ type: 'Text', text: 'big-feature' })).toBeDefined()
+
+    delete files['docs/sdlight/specs/big-feature.md']
+    files['docs/sdlight/features/big-feature.md'] = '# Big\n'
+    await $.tool.call({
+      tool: 'Bash',
+      tool_use_id: 'toolu_2',
+      command: 'git rm -q docs/sdlight/specs/big-feature.md && git commit -qm promote',
+    })
+    expect(await band.find({ type: 'Text', text: 'big-feature' })).toBeUndefined()
+  })
+
+  test('a brainstorm that names no known feature starts fresh', async ($, on) => {
+    host(on, 'main')
+    on('ui.render', { component: 'AbovePrompt' }, async ($, e) => $.ui.resolve(e).Box({}))
+    on('tool.call', { tool: 'Skill' }, async () => ({ result: undefined, text: '' }))
+    await $.command.run({ ...RUN, command: 'progress' })
+    await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_1', skill: 'sdlight:sdlc-plan', args: 'small-idea' })
+    const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+    expect(await band.find({ type: 'Text', text: 'small-idea' })).toBeDefined()
+    await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_2', skill: 'sdlight:sdlc-brainstorm', args: '#76' })
+    expect(await band.find({ type: 'Text', text: 'small-idea' })).toBeUndefined()
+  })
+
+  test('the checked-out feature wins over one the session left', async ($, on) => {
+    host(on)
+    on('tool.call', { tool: 'Skill' }, async () => ({ result: undefined, text: '' }))
+    await $.command.run({ ...RUN, command: 'progress' })
+    await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_1', skill: 'sdlight:sdlc-plan', args: 'small-idea' })
+    const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+    expect(await band.find({ type: 'Text', text: 'big-feature' })).toBeDefined()
   })
 
   test('nothing under way leaves the band to others', async ($, on) => {

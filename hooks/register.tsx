@@ -382,9 +382,27 @@ async function loadBoard($: EngineInterface): Promise<Board> {
   return result
 }
 
+/**
+ * Whether the feature this session last ran a skill on is still under way
+ * in the vault: brainstorming one with no spec yet, or one with a spec and
+ * no feature doc. A feature promoted by hand, without the promote skill,
+ * drops out here.
+ */
+function isUnderWay(current: Board, act: Activity): boolean {
+  if (current.inFlight.some(one => one.slug === act.slug)) return true
+  if (current.awaiting.includes(act.slug)) return true
+  return (
+    act.gate === 'brainstorm' &&
+    !current.umbrellas.some(one => one.slug === act.slug) &&
+    !current.shipped.some(one => one.slug === act.slug)
+  )
+}
+
+/** Read the board again, and forget a feature that is no longer under way. */
 async function refreshBoard($: EngineInterface): Promise<Board> {
   const loaded = await loadBoard($)
   await update($, board, () => loaded)
+  await update($, activity, act => (act && isUnderWay(loaded, act) ? act : null))
   return loaded
 }
 
@@ -405,11 +423,15 @@ async function trackSkill<R extends { text?: string; isError?: boolean; deny?: s
     ...current.inFlight.map(one => one.slug),
     ...current.umbrellas.map(one => one.slug),
   ]
+  // A brainstorm starts something new, so it never inherits a feature.
   const slug =
     slugFromArgs(args, known) ??
-    (await read($, activity))?.slug ??
-    current.inFlight.find(one => one.slug === current.branch)?.slug
-  if (!slug) return run()
+    (gate === 'brainstorm' ? undefined : (await read($, activity))?.slug) ??
+    (gate === 'brainstorm' ? undefined : current.inFlight.find(one => one.slug === current.branch)?.slug)
+  if (!slug) {
+    if (gate === 'brainstorm') await update($, activity, () => null)
+    return run()
+  }
   await update($, activity, () => ({ slug, gate, isRunning: true }))
   const ran = await run()
   const verdict = ran.text ? verdictOf(ran.text) : undefined
@@ -426,16 +448,18 @@ async function trackSkill<R extends { text?: string; isError?: boolean; deny?: s
   return ran
 }
 
-/** The feature the band shows: this session's, else the checked-out one's. */
+/**
+ * The feature the band shows: the checked-out branch's when it is in
+ * flight, else this session's while the vault says it is under way.
+ */
 function activeFeature(current: Board, act: Activity | null): (Feature & { gate?: Gate; isRunning?: boolean }) | undefined {
-  if (act) {
-    const planned = current.inFlight.find(one => one.slug === act.slug)
-    if (planned) return { ...planned, gate: act.gate, isRunning: act.isRunning }
-    // Brainstorming writes the spec; planning writes the plan.
-    const stage: Stage = act.gate === 'brainstorm' ? 'spec' : 'plan'
-    return { slug: act.slug, stage, steps: 0, done: 0, gate: act.gate, isRunning: act.isRunning }
-  }
-  return current.inFlight.find(one => one.slug === current.branch)
+  const checkedOut = current.inFlight.find(one => one.slug === current.branch)
+  if (!act || !isUnderWay(current, act) || (checkedOut && checkedOut.slug !== act.slug)) return checkedOut
+  const planned = current.inFlight.find(one => one.slug === act.slug)
+  if (planned) return { ...planned, gate: act.gate, isRunning: act.isRunning }
+  // A spec with no plan waits for one; otherwise the brainstorm writes it.
+  const stage: Stage = current.awaiting.includes(act.slug) ? 'plan' : 'spec'
+  return { slug: act.slug, stage, steps: 0, done: 0, gate: act.gate, isRunning: act.isRunning }
 }
 
 /** What a feature is doing now, in a few words. */
@@ -827,6 +851,20 @@ export const register: Register = on => {
     const gate = gateOf(e.skill)
     if (!gate) return next(e)
     return trackSkill($, gate, e.args ?? '', () => next(e))
+  }).catch(($, e, next) => next(e))
+
+  // Commits, branch switches and vault edits move the band mid-turn: read
+  // the board again after each, rather than waiting for the turn to end.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const ran = await next(e)
+    if (/\bgit\b|docs\/sdlight\//.test(e.command)) await refreshBoard($)
+    return ran
+  }).catch(($, e, next) => next(e))
+
+  on('tool.call', { tool: ['Write', 'Edit'] }, async ($, e, next) => {
+    const ran = await next(e)
+    if ((e.tool === 'Write' || e.tool === 'Edit') && e.file_path.includes('docs/sdlight/')) await refreshBoard($)
+    return ran
   }).catch(($, e, next) => next(e))
 
   // The same skills typed as slash commands (/sdlight:sdlc-plan <slug>).
