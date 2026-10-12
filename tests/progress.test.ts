@@ -69,7 +69,7 @@ const FILES: Record<string, string> = {
  * The vault above (or `files`, which a test may change as it goes), git on
  * `branch` (big-feature), a store in memory.
  */
-function host(on: On, branch = 'big-feature', files: Record<string, string> = FILES) {
+function host(on: On, branch: string | (() => string) = 'big-feature', files: Record<string, string> = FILES) {
   const seen = { opened: [] as string[] }
   mock.store(on)
   on('session.cwd', async () => ({ value: '/work/project' }))
@@ -90,7 +90,7 @@ function host(on: On, branch = 'big-feature', files: Record<string, string> = FI
   on('process.run', async (_$, e) => {
     const args = e.argv.slice(1).join(' ')
     const stdout =
-      args === 'branch --show-current' ? `${branch}\n`
+      args === 'branch --show-current' ? `${typeof branch === 'string' ? branch : branch()}\n`
       : args.startsWith('log --diff-filter=A --format=%x01%cs') ? '\x012026-10-01\n\ndocs/sdlight/features/matte.md\n'
       : args.startsWith('log -1 --format=%H --diff-filter=A HEAD -- docs/sdlight/plans/big-feature.md') ? 'abc123\n'
       : args.startsWith('rev-list --count') ? '2\n'
@@ -195,6 +195,46 @@ describe('progress board and band', () => {
     await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_1', skill: 'sdlight:sdlc-plan', args: 'small-idea' })
     const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
     expect(await band.find({ type: 'Text', text: 'big-feature' })).toBeDefined()
+  })
+
+  // Brainstormed on main, its spec committed on a new branch, then back to
+  // main for something else: the band lets the feature go.
+  test('a feature left behind on another branch leaves the band', async ($, on) => {
+    const files = { ...FILES }
+    const repo = { branch: 'main' }
+    host(on, () => repo.branch, files)
+    on('ui.render', { component: 'AbovePrompt' }, async ($, e) => $.ui.resolve(e).Box({}))
+    on('tool.call', { tool: 'Skill' }, async () => ({ result: undefined, text: '' }))
+    on('tool.call', { tool: 'Bash' }, async () => ({
+      result: { stdout: '', stderr: '', interrupted: false },
+      text: '',
+    }))
+    const bash = (command: string) => $.tool.call({ tool: 'Bash', tool_use_id: `toolu_${command}`, command })
+    await $.command.run({ ...RUN, command: 'progress' })
+    await $.tool.call({
+      tool: 'Skill',
+      tool_use_id: 'toolu_1',
+      skill: 'sdlight:sdlc-brainstorm',
+      args: 'docs/sdlight/seeds/new-idea.md',
+    })
+    const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+    expect(await band.find({ type: 'Text', text: 'brainstorming the spec' })).toBeDefined()
+
+    files['docs/sdlight/specs/new-idea.md'] = '# Spec: New idea\n'
+    repo.branch = 'new-idea'
+    await bash('git switch -q -c new-idea && git commit -qm spec')
+    expect(await band.find({ type: 'Text', text: 'awaiting a plan' })).toBeDefined()
+
+    delete files['docs/sdlight/specs/new-idea.md']
+    repo.branch = 'main'
+    await bash('git switch -q main')
+    expect(await band.find({ type: 'Text', text: 'new-idea' })).toBeUndefined()
+
+    // Back on its branch, the session picks it up again.
+    files['docs/sdlight/specs/new-idea.md'] = '# Spec: New idea\n'
+    repo.branch = 'new-idea'
+    await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_2', skill: 'sdlight:sdlc-plan', args: 'new-idea' })
+    expect(await band.find({ type: 'Text', text: 'writing the plan' })).toBeDefined()
   })
 
   test('nothing under way leaves the band to others', async ($, on) => {

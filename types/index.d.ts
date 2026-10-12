@@ -78,7 +78,13 @@ export type Board = {
 }
 
 /** The pipeline skill this session is running, and on what. */
-export type Activity = { slug: string; gate: Gate; isRunning: boolean }
+export type Activity = {
+  slug: string
+  gate: Gate
+  isRunning: boolean
+  /** The branch the feature was last seen on; leaving it ends a brainstorm. */
+  branch: string
+}
 
 declare module 'claude-code' {
   interface PluginState {

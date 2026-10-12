@@ -382,27 +382,39 @@ async function loadBoard($: EngineInterface): Promise<Board> {
   return result
 }
 
+/** Whether the checkout's vault holds a feature: a spec, and no feature doc. */
+const holds = (current: Board, slug: string) =>
+  current.inFlight.some(one => one.slug === slug) || current.awaiting.includes(slug)
+
 /**
- * Whether the feature this session last ran a skill on is still under way
- * in the vault: brainstorming one with no spec yet, or one with a spec and
- * no feature doc. A feature promoted by hand, without the promote skill,
- * drops out here.
+ * Whether the feature this session last ran a skill on is still under way:
+ * the checkout's vault holds it, or a brainstorm on it is still on the
+ * branch it started on, with no spec yet. A feature promoted by hand, or
+ * left behind by a switch to another branch, drops out here.
  */
 function isUnderWay(current: Board, act: Activity): boolean {
-  if (current.inFlight.some(one => one.slug === act.slug)) return true
-  if (current.awaiting.includes(act.slug)) return true
+  if (holds(current, act.slug)) return true
   return (
     act.gate === 'brainstorm' &&
+    act.branch === current.branch &&
     !current.umbrellas.some(one => one.slug === act.slug) &&
     !current.shipped.some(one => one.slug === act.slug)
   )
 }
 
-/** Read the board again, and forget a feature that is no longer under way. */
+/**
+ * Read the board again. Forget a feature that is no longer under way, and
+ * follow one the vault still holds onto the branch it is now on, as when a
+ * spec is committed on a new branch.
+ */
 async function refreshBoard($: EngineInterface): Promise<Board> {
   const loaded = await loadBoard($)
   await update($, board, () => loaded)
-  await update($, activity, act => (act && isUnderWay(loaded, act) ? act : null))
+  await update($, activity, act =>
+    !act || !isUnderWay(loaded, act) ? null
+    : act.branch === loaded.branch ? act
+    : { ...act, branch: loaded.branch },
+  )
   return loaded
 }
 
@@ -417,7 +429,9 @@ async function trackSkill<R extends { text?: string; isError?: boolean; deny?: s
   args: string,
   run: () => Promise<R>,
 ): Promise<R> {
-  const current = await read($, board)
+  // Fresh, so a slug written or a branch switched to since the turn began
+  // is known.
+  const current = await refreshBoard($)
   const known = [
     ...current.awaiting,
     ...current.inFlight.map(one => one.slug),
@@ -432,7 +446,8 @@ async function trackSkill<R extends { text?: string; isError?: boolean; deny?: s
     if (gate === 'brainstorm') await update($, activity, () => null)
     return run()
   }
-  await update($, activity, () => ({ slug, gate, isRunning: true }))
+  const { branch } = current
+  await update($, activity, () => ({ slug, gate, isRunning: true, branch }))
   const ran = await run()
   const verdict = ran.text ? verdictOf(ran.text) : undefined
   if (verdict && gate.endsWith('-review')) {
@@ -443,7 +458,7 @@ async function trackSkill<R extends { text?: string; isError?: boolean; deny?: s
     })
   }
   const isShipped = gate === 'promote' && ran.deny === undefined && !ran.isError
-  await update($, activity, () => (isShipped ? null : { slug, gate, isRunning: false }))
+  await update($, activity, () => (isShipped ? null : { slug, gate, isRunning: false, branch }))
   await refreshBoard($)
   return ran
 }
