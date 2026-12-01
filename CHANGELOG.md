@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/smaragden/sdlight/compare/v0.3.0...v0.4.0) (2026-12-01)
+
+
+### Features
+
+* spike an idea in the real code before committing to it ([#12](https://github.com/smaragden/sdlight/issues/12)) ([449771d](https://github.com/smaragden/sdlight/commit/449771d3d730a5b6f4282b2357739adc2392fde5))
+
 ## [0.3.0](https://github.com/smaragden/sdlight/compare/v0.2.0...v0.3.0) (2026-09-29)
 
 
