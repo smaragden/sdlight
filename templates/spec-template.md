@@ -19,6 +19,13 @@ promotion, so nothing here is meant to survive. A route set aside as
 under Non-goals, or it is lost at promotion. If the idea honestly had one
 sensible route, say so. Not checked by any review gate.
 
+## Spikes
+What spikes of this idea found, carried from the seed's Spike sections:
+per spike, its question, its local branch, the key findings with
+numbers, and the verdict. A few lines each. "Not spiked" if there were
+none. Promotion summarizes this section in the feature doc. Not checked
+by any review gate.
+
 ## Behavior
 The essential behavior the implementation must produce. Inputs, outputs,
 states, observable effects. This is what a plan gets checked against.

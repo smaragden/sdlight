@@ -22,7 +22,10 @@ stop and say so.
    on what was implemented. Read the real code and behavior, not the
    spec's original intent. Where implementation deviated from the spec, the
    feature doc records the deviation as current reality without flagging
-   or explaining it. The plan and git history hold that.
+   or explaining it. The plan and git history hold that. The one
+   exception is the Spikes section: summarize the spec's Spikes section
+   there, as history. Leave it out if the spec says the idea was not
+   spiked. Spike branches stay as they are.
 2. **Salvage deferrals, then delete the source spec** at
    `docs/sdlight/specs/<slug>.md`. Before deleting, read its Roads not
    taken and Non-goals one last time. Any deferred follow-up there (a

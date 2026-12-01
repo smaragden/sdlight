@@ -21,7 +21,12 @@ that stage with sdlc-brainstorm.
 ## Flow
 
 1. Read the spec. Then read the code the feature will touch. Enough to
-   name real files and functions in the steps, no more.
+   name real files and functions in the steps, no more. If the spec's
+   Spikes section names a spike branch, you may read it for the
+   leftovers worth reusing, such as test scenes, scripts, or the
+   measurement method. Bring any of them into a step as new work. Never
+   merge or cherry-pick from a spike branch, and don't copy its code
+   shape: it was built to be thrown away.
 2. Write `docs/sdlight/plans/<slug>.md` from
    `docs/sdlight/templates/plan-template.md`.
 3. Hand the slug to sdlc-plan-review before writing any code. Do not

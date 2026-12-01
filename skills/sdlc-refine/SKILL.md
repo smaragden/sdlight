@@ -13,7 +13,8 @@ task, and not an excuse to re-litigate any spec's content.
 
 1. **Seeds**
    - Merge seeds that duplicate or overlap each other into one, and
-     delete the rest.
+     delete the rest. Keep every Spike section of the merged seeds,
+     word for word.
    - Delete seeds that an existing spec or feature doc already covers.
      Exception: a stage seed is not covered by its umbrella. A stage's
      umbrella is the spec whose Stages section lists the stage's slug.
@@ -37,6 +38,8 @@ task, and not an excuse to re-litigate any spec's content.
      correct that statement in place. Do this without asking. Change
      only the contradicted sentence, not the doc's structure or scope,
      and name every such edit in the summary with the doc and the fact.
+     A Spikes section is history, not a claim about the code. Leave it
+     alone.
    - Where several feature docs overlap enough that one subsystem doc
      would describe them better, propose the merge to the user. If
      confirmed, write the merged doc and delete the old ones outright. No
