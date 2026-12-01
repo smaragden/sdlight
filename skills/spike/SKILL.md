@@ -6,10 +6,10 @@ description: Try an idea for real, fast and dirty, in the project's actual code 
 # Spike
 
 A spike is the quickest, dirtiest way to get an idea working in the real
-code, so you can see it before deciding anything. Render the caustics
-before designing the light path expression. Get the bokeh shaping on
-screen and find out you need cat eyes. Time the thing before promising
-it's fast.
+code, so you can see it before deciding anything. Put a cache in front
+of the slow query and see whether the hit rate is worth it. Get
+drag-to-reorder on screen and find out it needs snapping. Time the
+parser before promising it's fast.
 
 It is supposed to be fun. Don't think about the long term. The code
 never ships. Only what you learned does.
@@ -23,7 +23,7 @@ never ships. Only what you learned does.
   handling, and cleanup. Break unrelated things if that's quicker. Touch
   only what the question needs.
 - **Show it as early as possible.** Get to the first image, number, or
-  working run fast, then iterate with the user. "Now add cat eyes" is the
+  working run fast, then iterate with the user. "Now try it with snapping" is the
   spike going well, not scope creep.
 - **Never let spike code leak.** It stays on the spike branch. Nothing
   from it is merged, cherry-picked, or tidied up into a feature. A real
@@ -38,8 +38,8 @@ never ships. Only what you learned does.
 2. **Name the question in one line.** Is it possible? What does it look
    like? Is it fast enough? Does it fit in memory? Which of two routes
    wins? If the seed already names the question, use it. If the ask is
-   already clear ("spike volume caustics": does it work, and what does
-   it look like?), say the question and start. If it isn't, ask one or
+   already clear ("spike offline sync": does it work, and what breaks
+   when it does?), say the question and start. If it isn't, ask one or
    two questions at most. This is not a brainstorm.
 3. **Branch.** Create `spike/<slug>` from the current commit and switch
    to it. If that branch already exists from an earlier spike, use
@@ -48,7 +48,7 @@ never ships. Only what you learned does.
    so their work doesn't ride along onto the spike. Spike branches are
    local. Never push one.
 4. **Hack and show.** Build the smallest thing that answers the
-   question, run it, and show the user the result: the render, the
+   question, run it, and show the user the result: the screen, the
    timing, the memory figure, the output. Commit on the spike branch
    whenever it's useful to keep a state; messages don't matter there.
    Never commit a file under `docs/sdlight/` on the spike branch: an
@@ -56,7 +56,7 @@ never ships. Only what you learned does.
    you switch back. Keep going while the user wants to try more.
 5. **Seed side ideas.** An idea that belongs to a different feature gets
    its own seed through seed-capture. Something learned about this idea,
-   such as "it needs cat eyes", is a finding, not a new seed.
+   such as "it needs snapping", is a finding, not a new seed.
 6. **Stop when the user says so** or when the question is answered and
    they move on. Commit the spike's code on the spike branch, leaving
    `docs/sdlight/` out, then switch back to the branch you started from.
@@ -75,7 +75,7 @@ Question: <the one line from step 2>
 - <surprises, and what the idea turned out to need>
 - <where useful leftovers live on the branch: scenes, scripts, data>
 
-Verdict: <go, no-go, or what it fits as, such as "off by default, not a default">
+Verdict: <go, no-go, or what it fits as, such as "only behind a flag, not a default">
 ```
 
 ## Ending the spike

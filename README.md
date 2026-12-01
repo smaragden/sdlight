@@ -85,7 +85,7 @@ for the exact stopping points.
 
 A **spike** tries an idea in your real code, as fast and dirty as it
 takes, on a local `spike/<slug>` branch that is never merged. Ask for
-one any time ("spike volume caustics"), or take the brainstorm's
+one any time ("spike offline sync"), or take the brainstorm's
 suggestion. The code is thrown away. What it showed goes into the seed,
 then the spec, and ends up summarized in the feature doc.
 

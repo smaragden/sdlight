@@ -80,8 +80,9 @@ A spike is a throwaway try of the idea in the real code, run by the spike
 skill. Suggest one when the conversation keeps circling a question that
 running code would settle: is it possible at all, what does it look
 like, is it fast enough, does it fit in memory, which route wins. It is
-worth most where building the feature properly is expensive. Seeing the
-bokeh rendered can show you need cat eyes before any spec says so.
+worth most where building the feature properly is expensive. Seeing
+drag-to-reorder on screen can show it needs snapping before any spec
+says so.
 
 Suggest it the way you'd suggest a seed: once, in a line, and let the
 user decide. Don't suggest one for a question that talking or reading

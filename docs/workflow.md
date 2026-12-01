@@ -29,7 +29,7 @@ idea is possible at all, what it looks like, or whether it's fast or
 small enough. The agent goes for the quickest, dirtiest route to a
 result: hardcoded values, environment variables, no tests.
 
-Ask for one directly ("spike volume caustics"), or say yes when a
+Ask for one directly ("spike offline sync"), or say yes when a
 brainstorm suggests one. A brainstorm can run the spike in the same
 session and carry on from what it found, or stop and leave it for later.
 
