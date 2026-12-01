@@ -8,7 +8,7 @@ the work against that spec, and when the feature ships it writes the
 feature's documentation from the code and deletes the notes that led to
 it.
 
-sdlight is eight agent skills. They run on [Claude Code](https://claude.com/claude-code)
+sdlight is nine agent skills. They run on [Claude Code](https://claude.com/claude-code)
 and [Pi](https://github.com/earendil-works/pi) from the same source and
 need no other plugins.
 
@@ -59,7 +59,8 @@ Now talk to your agent as usual:
 2. **Brainstorm.** When you want to build it, `sdlc-brainstorm` talks it
    through with you. Where there's a real choice, it compares two or three
    approaches before writing a spec. Side ideas that come up become new
-   seeds instead of growing the spec.
+   seeds instead of growing the spec. When only running code can answer
+   a question, it suggests a spike.
 3. **You read the spec.** The workflow stops here. The spec is the one
    place your judgment matters most.
 4. **Plan.** When you ask, `sdlc-plan` writes a step-by-step plan. A
@@ -82,6 +83,12 @@ for the exact stopping points.
   <img alt="Promotion deletes the seed and spec, keeps the plan and code, and adds a feature doc." src="docs/img/lifecycle-light.svg" width="460">
 </picture>
 
+A **spike** tries an idea in your real code, as fast and dirty as it
+takes, on a local `spike/<slug>` branch that is never merged. Ask for
+one any time ("spike volume caustics"), or take the brainstorm's
+suggestion. The code is thrown away. What it showed goes into the seed,
+then the spec, and ends up summarized in the feature doc.
+
 After every brainstorm and every promotion, `sdlc-refine` tidies up. It
 merges duplicate seeds, records which ideas relate, fixes feature docs
 the code has since contradicted, and regenerates a project overview.
@@ -92,6 +99,7 @@ the code has since contradicted, and regenerates a project overview.
 |---|---|
 | `seed-capture` | Saves a rough idea as `docs/sdlight/seeds/<slug>.md` |
 | `sdlc-brainstorm` | Turns a seed into a spec, and side ideas into new seeds |
+| `spike` | Tries an idea in the real code on a throwaway branch, and records what it showed in the seed |
 | `sdlc-refine` | Merges seeds, maps related ideas, fixes stale feature docs, regenerates the overview |
 | `sdlc-plan` | Turns a spec into a plan, then drives review and the build |
 | `sdlc-plan-review` | Checks the plan against the spec: PASS, GAPS, or HOLD |

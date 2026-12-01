@@ -22,7 +22,8 @@ it doesn't, don't invent them.
 
 1. **Start from the seed** (if one is named) or the user's fresh idea.
    Read it, don't just restate it. Form your own read on what it's
-   trying to do.
+   trying to do. If the seed has Spike sections, they are evidence from
+   running code. Start from what they found.
 2. **Converse until the essence is clear.** Don't rush to a spec. If the
    idea is already sharp, this can be short. If it's vague, keep asking
    until it isn't.
@@ -35,7 +36,8 @@ it doesn't, don't invent them.
    the first one that works. Where there is only one sensible path, name
    it and move on to the spec. Don't invent alternatives to fill a
    quota. This judgment belongs to the brainstorm and is not recorded on
-   the seed.
+   the seed. When the choice hinges on something only running code can
+   show, suggest a spike, see Suggesting a spike below.
 4. **Watch for out-of-scope tangents and deferrals as they come up.**
    The moment something surfaces that isn't core to this feature, a
    related but separate idea, a "we should also...", or a route you set
@@ -54,10 +56,11 @@ it doesn't, don't invent them.
    Record what you agree on. "None" is a fine answer.
 6. **Write the spec** once the essence is clear, using
    `docs/sdlight/templates/spec-template.md`. Fill every section,
-   including Roads not taken and Constraints. If a section is empty (no
-   open questions, one obvious route, no constraints), state that under
-   the heading rather than omitting it. If the feature is too big to
-   ship as one, write an umbrella spec instead, see Umbrella specs below.
+   including Roads not taken, Constraints, and Spikes. If a section is
+   empty (no open questions, one obvious route, no constraints, never
+   spiked), state that under the heading rather than omitting it. If
+   the feature is too big to ship as one, write an umbrella spec
+   instead, see Umbrella specs below.
 7. **Save** to `docs/sdlight/specs/<slug>.md`, matching the originating
    seed's slug where there was one.
 8. **Delete the seed this spec came from**, if there was one. The spec
@@ -71,6 +74,30 @@ it doesn't, don't invent them.
    in history, and promotion deletes it later.
 10. **Run sdlc-refine.**
 
+## Suggesting a spike
+
+A spike is a throwaway try of the idea in the real code, run by the spike
+skill. Suggest one when the conversation keeps circling a question that
+running code would settle: is it possible at all, what does it look
+like, is it fast enough, does it fit in memory, which route wins. It is
+worth most where building the feature properly is expensive. Seeing the
+bokeh rendered can show you need cat eyes before any spec says so.
+
+Suggest it the way you'd suggest a seed: once, in a line, and let the
+user decide. Don't suggest one for a question that talking or reading
+the code can settle.
+
+If the user wants a spike:
+
+- Make sure the idea has a seed, since the spike writes its findings
+  there. If the brainstorm started from a fresh idea, write the seed now
+  in seed-capture's format, with what the conversation has settled so
+  far, and name the spike's question in its last line.
+- Either run the spike now with the spike skill and carry on the
+  brainstorm from its findings, or stop the brainstorm here. Stopping
+  writes no spec and commits nothing. Say where the seed is, that it is
+  uncommitted, and that the next step is spiking it.
+
 ## Writing the spec
 
 - Concise over complete. Both humans and an implementing agent read this,
@@ -80,6 +107,12 @@ it doesn't, don't invent them.
   Scope stay brief. Roads not taken is background, not gated: keep it to
   one line per route.
 - Don't describe implementation approach. That's the plan's job.
+- Carry every Spike section from the seed into the spec's Spikes
+  section, condensed to its question, branch, key findings, and verdict.
+  The seed is deleted next, and promotion summarizes this section in the
+  feature doc. Spike numbers are good ground for acceptance criteria.
+  The spike's code shape is not the design: describe behavior, not the
+  hack.
 - Check the project's phase, the `phase` line in the frontmatter of
   `docs/sdlight/PROJECT.md`. Missing file or missing line means
   `pre-release`. In pre-release, breaking existing behavior is free:

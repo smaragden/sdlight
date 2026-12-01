@@ -18,6 +18,27 @@ Two steps never lead into the next one on their own:
 - **The spec.** Brainstorm writes it and stops. You read it and ask for a
   plan when you're ready.
 
+A spike runs as long as you keep trying things, and ends when you say
+so.
+
+## Spikes
+
+A spike tests an idea before you commit to it: you see it working in
+the real code before anyone writes a spec. It can answer whether the
+idea is possible at all, what it looks like, or whether it's fast or
+small enough. The agent goes for the quickest, dirtiest route to a
+result: hardcoded values, environment variables, no tests.
+
+Ask for one directly ("spike volume caustics"), or say yes when a
+brainstorm suggests one. A brainstorm can run the spike in the same
+session and carry on from what it found, or stop and leave it for later.
+
+Every spike belongs to a seed. The findings go in a Spike section at the
+end of the seed: the question, what was tried, what was seen or measured,
+and a verdict. Brainstorm carries them into the spec's Spikes section,
+and promotion summarizes them in the feature doc. The plan may reuse a
+spike's test scenes or scripts, but never its code.
+
 ## Umbrella specs
 
 Some features are too big to ship as one. When a brainstorm finds one,
@@ -55,6 +76,9 @@ stay out of the step commits and are committed at promotion.
 - Each step of the plan is one commit on that branch, so step review sees
   exactly one step's diff.
 - Promotion is the branch's last commit.
+- A spike commits on its own `spike/<slug>` branch. That branch stays
+  local and is never merged, pushed, or deleted by sdlight. The seed it
+  writes findings into stays uncommitted, like any seed.
 
 sdlight doesn't push or open pull requests unless your project's
 `AGENTS.md` says it may. If you ask for a push or a PR without that rule
