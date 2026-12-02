@@ -78,6 +78,9 @@ export type Board = {
   branch: string
 }
 
+/** A review running in the background, until its agent stops. */
+export type PendingReview = { slug: string; gate: Gate; step?: number }
+
 /** The pipeline skill this session is running, and on what. */
 export type Activity = {
   slug: string
@@ -103,6 +106,8 @@ declare module 'claude-code' {
       board: Board
       /** The feature this session last ran a pipeline skill on, or null. */
       activity: Activity | null
+      /** Reviews running in the background, by the id of their agent. */
+      reviewing: Record<string, PendingReview>
     }
   }
 }

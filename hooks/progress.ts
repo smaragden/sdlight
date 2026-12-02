@@ -28,6 +28,25 @@ export function specSlugOf(path: string): string | undefined {
   return path.match(/docs\/sdlight\/specs\/([\w.-]+)\.md$/)?.[1]
 }
 
+/**
+ * What a pipeline skill call answered, read off the Skill tool's result:
+ * a fork's own answer, a fork launched in the background (its answer comes
+ * when its agent stops), or nothing to read a verdict from. An inline
+ * skill's result is its instructions, never a verdict.
+ */
+export type SkillAnswer =
+  | { kind: 'answered'; text: string }
+  | { kind: 'background'; agentId: string }
+  | { kind: 'none' }
+
+export function skillAnswer(
+  result: { status?: string; result?: string; agentId?: string; background?: boolean } | undefined,
+): SkillAnswer {
+  if (result?.status !== 'forked') return { kind: 'none' }
+  if (result.background) return result.agentId ? { kind: 'background', agentId: result.agentId } : { kind: 'none' }
+  return { kind: 'answered', text: result.result ?? '' }
+}
+
 /** The verdict a review answered: the first line that leads with one. */
 export function verdictOf(text: string): Verdict | undefined {
   const match = text.match(/^[\s*`#>-]*(PASS|FAIL|HOLD|GAPS)\b/m)

@@ -67,6 +67,15 @@ const FILES: Record<string, string> = {
   'docs/sdlight/features/matte.md': '# Matte\n',
 }
 
+/** What the Skill tool answers for a forked skill. */
+const forked = (result: string) => ({
+  success: true,
+  commandName: 'sdlc-step-review',
+  status: 'forked' as const,
+  agentId: 'agent-1',
+  result,
+})
+
 /**
  * The vault above (or `files`, which a test may change as it goes), git on
  * `branch` (big-feature), a store in memory.
@@ -140,7 +149,7 @@ describe('progress board and band', () => {
   // The band reads the verdict back from the store, through the board.
   test('a step review verdict is kept and shows on the band', async ($, on) => {
     host(on)
-    on('tool.call', { tool: 'Skill' }, async () => ({ result: undefined, text: 'FAIL\n1. tests missing' }))
+    on('tool.call', { tool: 'Skill' }, async () => ({ result: forked('FAIL\n1. tests missing'), text: '' }))
     await $.command.run({ ...RUN, command: 'progress' })
     await $.tool.call({
       tool: 'Skill',
@@ -150,6 +159,51 @@ describe('progress board and band', () => {
     })
     const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
     expect(await band.find({ type: 'Text', text: /step 3 FAIL/ })).toBeDefined()
+  })
+
+  // A forked review sent to the background answers later, when its agent
+  // stops: until then the band says it is running.
+  test('a review in the background is kept when its agent stops', async ($, on) => {
+    host(on)
+    on('tool.call', { tool: 'Skill' }, async () => ({
+      result: { ...forked('Launched in the background'), agentId: 'agent-7', background: true },
+      text: '',
+    }))
+    on('classic.SubagentStop', async () => ({}))
+    await $.command.run({ ...RUN, command: 'progress' })
+    await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_1', skill: 'sdlight:sdlc-step-review', args: 'big-feature 3' })
+    const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+    expect(await band.find({ type: 'Text', text: 'reviewing step 3' })).toBeDefined()
+
+    const stop = (agent_id: string, last_assistant_message: string) =>
+      $.classic.SubagentStop({
+        agent_id,
+        agent_type: 'fork',
+        agent_transcript_path: '',
+        stop_hook_active: false,
+        last_assistant_message,
+      })
+    await stop('agent-other', 'PASS')
+    expect(await band.find({ type: 'Text', text: 'reviewing step 3' })).toBeDefined()
+    await stop('agent-7', 'FAIL\n1. tests missing')
+    expect(await band.find({ type: 'Text', text: 'building, step 3 of 5' })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: /step 3 FAIL/ })).toBeDefined()
+  })
+
+  // An inline skill's result is its instructions, which quote the verdicts.
+  test('an answer that is not a fork\'s is no verdict', async ($, on) => {
+    host(on)
+    on('tool.call', { tool: 'Skill' }, async () => ({
+      result: { success: true, commandName: 'sdlc-final-review', status: 'inline' as const },
+      text: '- `PASS` when every criterion has evidence',
+    }))
+    on('command.run', { command: 'sdlight:sdlc-final-review' }, async () => ({ text: 'PASS' }))
+    await $.command.run({ ...RUN, command: 'progress' })
+    await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_1', skill: 'sdlight:sdlc-final-review', args: 'big-feature' })
+    await $.command.run({ ...RUN, command: 'sdlight:sdlc-final-review', args: 'big-feature' })
+    const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+    expect(await band.find({ type: 'Text', text: /PASS/ })).toBeUndefined()
+    expect(await band.find({ type: 'Text', text: 'promoting' })).toBeUndefined()
   })
 
   // A feature promoted by hand, its spec gone and its feature doc written,

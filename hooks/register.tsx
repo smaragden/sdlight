@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement, RenderInput } from 'claude-code'
 
-import type { Activity, Board, Feature, Gate, Review, Seed, SeedStage, Stage, Vault } from '../types'
+import type { Activity, Board, Feature, Gate, PendingReview, Review, Seed, SeedStage, Stage, Vault } from '../types'
 import {
   SEGMENTS,
   barSpans,
@@ -12,12 +12,13 @@ import {
   segmentFill,
   segmentWidths,
   shippedFrom,
+  skillAnswer,
   slugFromArgs,
   specSlugOf,
   stepFromArgs,
   verdictOf,
 } from './progress'
-import type { Span } from './progress'
+import type { SkillAnswer, Span } from './progress'
 import type { Match } from './vault'
 import { filterSeeds, parseStages, slugOf, splitFrontmatter, uncommittedFrom, unwrap } from './vault'
 
@@ -313,6 +314,7 @@ const board = atom({ plugin: 'sdlight', key: 'board' } as const, {
   branch: '',
 } as Board)
 const activity = atom({ plugin: 'sdlight', key: 'activity' } as const, null as Activity | null)
+const reviewing = atom({ plugin: 'sdlight', key: 'reviewing' } as const, {} as Record<string, PendingReview>)
 
 /** A git command's output, or '' when it fails or git is missing. */
 async function git($: EngineInterface, args: string[]): Promise<string> {
@@ -445,16 +447,30 @@ async function refreshBoard($: EngineInterface): Promise<Board> {
   return loaded
 }
 
+/** Keep the verdict a review answered, if it led with one. */
+async function keepVerdict($: EngineInterface, review: PendingReview, text: string): Promise<void> {
+  const verdict = verdictOf(text)
+  if (!verdict || !review.gate.endsWith('-review')) return
+  await saveReview($, review.slug, {
+    gate: review.gate,
+    verdict,
+    ...(review.gate === 'step-review' ? { step: review.step } : {}),
+  })
+}
+
 /**
  * Note that a pipeline skill started on a feature, and what it answered.
  * The feature is the one its arguments name, else the one this session was
- * already on, else the one whose branch is checked out.
+ * already on, else the one whose branch is checked out. `answer` reads what
+ * the call answered; a review in the background stays running until its
+ * agent stops.
  */
-async function trackSkill<R extends { text?: string; isError?: boolean; deny?: string }>(
+async function trackSkill<R>(
   $: EngineInterface,
   gate: Gate,
   args: string,
   run: () => Promise<R>,
+  answer: (ran: R) => SkillAnswer,
 ): Promise<R> {
   // Fresh, so a slug written or a branch switched to since the turn began
   // is known.
@@ -476,17 +492,16 @@ async function trackSkill<R extends { text?: string; isError?: boolean; deny?: s
   const { branch } = current
   await update($, activity, () => ({ slug, gate, isRunning: true, branch }))
   const ran = await run()
-  const verdict = ran.text ? verdictOf(ran.text) : undefined
-  if (verdict && gate.endsWith('-review')) {
-    await saveReview($, slug, {
-      gate,
-      verdict,
-      ...(gate === 'step-review' ? { step: stepFromArgs(args) } : {}),
-    })
+  const review: PendingReview = { slug, gate, ...(gate === 'step-review' ? { step: stepFromArgs(args) } : {}) }
+  const answered = answer(ran)
+  if (answered.kind === 'answered') await keepVerdict($, review, answered.text)
+  if (answered.kind === 'background') {
+    await update($, reviewing, all => ({ ...all, [answered.agentId]: review }))
   }
   // Promote runs inline, so its call returns before anything is promoted.
   // The feature stays on the band until the vault shows it shipped.
-  await update($, activity, () => ({ slug, gate, isRunning: false, branch }))
+  const isRunning = answered.kind === 'background'
+  await update($, activity, () => ({ slug, gate, isRunning, branch }))
   await refreshBoard($)
   return ran
 }
@@ -911,7 +926,22 @@ export const register: Register = on => {
     if (isSpike(e.skill)) await endBrainstorm($)
     const gate = gateOf(e.skill)
     if (!gate) return next(e)
-    return trackSkill($, gate, e.args ?? '', () => next(e))
+    return trackSkill($, gate, e.args ?? '', () => next(e), ran =>
+      skillAnswer(ran.isError || ran.deny !== undefined ? undefined : ran.result))
+  }).catch(($, e, next) => next(e))
+
+  // A review in the background answers when its agent stops.
+  on('classic.SubagentStop', async ($, e, next) => {
+    const done = await next(e)
+    const review = (await read($, reviewing))[e.agent_id]
+    if (!review) return done
+    await update($, reviewing, ({ [e.agent_id]: _, ...rest }) => rest)
+    await keepVerdict($, review, e.last_assistant_message ?? '')
+    await update($, activity, act =>
+      act && act.slug === review.slug && act.gate === review.gate ? { ...act, isRunning: false } : act,
+    )
+    await refreshBoard($)
+    return done
   }).catch(($, e, next) => next(e))
 
   // Commits, branch switches and vault edits move the band mid-turn: read
@@ -942,7 +972,8 @@ export const register: Register = on => {
     if (isSpike(e.command)) await endBrainstorm($)
     const gate = gateOf(e.command)
     if (!gate) return next(e)
-    return trackSkill($, gate, e.args, () => next(e))
+    // What a typed command prints is no review's answer: no verdict here.
+    return trackSkill($, gate, e.args, () => next(e), () => ({ kind: 'none' }))
   }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'progress' }, async $ => {
