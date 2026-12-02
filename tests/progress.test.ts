@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import {
@@ -20,6 +21,7 @@ const RUN = {
 } as const
 const BAND = {
   hasSurvey: false,
+  isCollapsed: false,
   isWorking: false,
   maxRows: 6,
   bodyColumns: 81,
@@ -226,7 +228,7 @@ describe('progress board and band', () => {
   // Brainstormed on main, its spec committed on a new branch, then back to
   // main for something else: the band lets the feature go.
   test('a feature left behind on another branch leaves the band', async ($, on) => {
-    const files = { ...FILES }
+    const files: Record<string, string> = { ...FILES, 'docs/sdlight/seeds/new-idea.md': '---\nseed: new-idea\n---\n\nNew.\n' }
     const repo = { branch: 'main' }
     host(on, () => repo.branch, files)
     on('ui.render', { component: 'AbovePrompt' }, async ($, e) => $.ui.resolve(e).Box({}))
@@ -261,6 +263,72 @@ describe('progress board and band', () => {
     repo.branch = 'new-idea'
     await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_2', skill: 'sdlight:sdlc-plan', args: 'new-idea' })
     expect(await band.find({ type: 'Text', text: 'writing the plan' })).toBeDefined()
+  })
+
+  // A brainstorm ends with a spec, a seed gone, a spike, or the session
+  // moving on to other files; none of those may leave it on the band.
+  describe('a brainstorm leaves the band when it ends', () => {
+    const SEED = 'docs/sdlight/seeds/quick-idea.md'
+    function brainstormHost(on: On) {
+      const files: Record<string, string> = { ...FILES, [SEED]: '---\nseed: quick-idea\n---\n\nQuick.\n' }
+      host(on, 'main', files)
+      on('ui.render', { component: 'AbovePrompt' }, async ($, e) => $.ui.resolve(e).Box({}))
+      on('tool.call', { tool: 'Skill' }, async () => ({ result: undefined, text: '' }))
+      on('tool.call', { tool: 'Bash' }, async () => ({
+        result: { stdout: '', stderr: '', interrupted: false },
+        text: '',
+      }))
+      on('tool.call', { tool: 'Write' }, async (_$, e) => {
+        if (e.tool === 'Write') files[e.file_path.replace('/work/project/', '')] = e.content
+        return { result: undefined, text: '' }
+      })
+      return files
+    }
+    async function startBrainstorm($: Engine) {
+      await $.command.run({ ...RUN, command: 'progress' })
+      await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_1', skill: 'sdlight:sdlc-brainstorm', args: SEED })
+      const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+      expect(await band.find({ type: 'Text', text: 'brainstorming the spec' })).toBeDefined()
+      return band
+    }
+
+    test('a spec written under another name takes over', async ($, on) => {
+      const files = brainstormHost(on)
+      const band = await startBrainstorm($)
+      await $.tool.call({
+        tool: 'Write',
+        tool_use_id: 'toolu_2',
+        file_path: '/work/project/docs/sdlight/specs/better-name.md',
+        content: '# Spec: Better name\n',
+      })
+      delete files[SEED]
+      await $.tool.call({ tool: 'Bash', tool_use_id: 'toolu_3', command: `git rm -q ${SEED} && git commit -qm spec` })
+      expect(await band.find({ type: 'Text', text: 'quick-idea' })).toBeUndefined()
+      expect(await band.find({ type: 'Text', text: 'better-name' })).toBeDefined()
+      expect(await band.find({ type: 'Text', text: 'awaiting a plan' })).toBeDefined()
+    })
+
+    test('a seed deleted with no spec of its name', async ($, on) => {
+      const files = brainstormHost(on)
+      const band = await startBrainstorm($)
+      delete files[SEED]
+      await $.tool.call({ tool: 'Bash', tool_use_id: 'toolu_2', command: `git rm -q ${SEED}` })
+      expect(await band.find({ type: 'Text', text: 'quick-idea' })).toBeUndefined()
+    })
+
+    test('a hand-off to a spike', async ($, on) => {
+      brainstormHost(on)
+      const band = await startBrainstorm($)
+      await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_2', skill: 'sdlight:spike', args: SEED })
+      expect(await band.find({ type: 'Text', text: 'quick-idea' })).toBeUndefined()
+    })
+
+    test('an edit outside the vault', async ($, on) => {
+      brainstormHost(on)
+      const band = await startBrainstorm($)
+      await $.tool.call({ tool: 'Write', tool_use_id: 'toolu_2', file_path: '/work/project/src/x.ts', content: '' })
+      expect(await band.find({ type: 'Text', text: 'quick-idea' })).toBeUndefined()
+    })
   })
 
   test('nothing under way leaves the band to others', async ($, on) => {
@@ -303,9 +371,12 @@ describe('progress helpers', () => {
     expect(parseStages('## Stages\n\n1. `a`\n- b\n\nSome prose here.\n')).toEqual(['a', 'b'])
   })
 
-  test('steps are counted in either plan style', () => {
+  test('steps are counted in any numbered plan style', () => {
     expect(countSteps(PLAN)).toBe(5)
     expect(countSteps('## Steps\n\n### Step 1. A\n\n### Step 2. B\n\n## Risks\n1. **Not a step**\n')).toBe(2)
+    expect(countSteps('## Steps\n\n### 1. A\n1. sub\n2. sub\n\n### 2. B\n\n## Risks\n')).toBe(2)
+    expect(countSteps('## Steps\n\n1. Add the helper\n   - verify: test\n2) Wire the command\n\n## Risks\n')).toBe(2)
+    expect(countSteps('## Steps\n\nDo it all at once.\n')).toBe(0)
     expect(countSteps('# No steps')).toBe(0)
   })
 

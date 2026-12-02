@@ -64,7 +64,8 @@ export type Umbrella = { slug: string; stages: { slug: string; isShipped: boolea
 
 /** The whole workflow in the current checkout. */
 export type Board = {
-  seeds: number
+  /** Slugs of the seeds in the vault. */
+  seeds: string[]
   /** Specs with no plan yet, umbrellas aside. */
   awaiting: string[]
   /** Features with a plan and no feature doc. */

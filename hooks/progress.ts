@@ -18,6 +18,16 @@ export function gateOf(skill: string): Gate | undefined {
   return GATES[skill.slice(skill.lastIndexOf(':') + 1)]
 }
 
+/** Whether a skill name is the spike skill, plugin prefix or not. */
+export function isSpike(skill: string): boolean {
+  return skill.slice(skill.lastIndexOf(':') + 1) === 'spike'
+}
+
+/** The slug of a spec file a path names, if it names one. */
+export function specSlugOf(path: string): string | undefined {
+  return path.match(/docs\/sdlight\/specs\/([\w.-]+)\.md$/)?.[1]
+}
+
 /** The verdict a review answered: the first line that leads with one. */
 export function verdictOf(text: string): Verdict | undefined {
   const match = text.match(/^[\s*`#>-]*(PASS|FAIL|HOLD|GAPS)\b/m)
@@ -45,15 +55,17 @@ export function stepFromArgs(args: string): number | undefined {
 }
 
 /**
- * How many steps a plan has: the items of its Steps section, written either
- * as `1. **Title**` or as `### Step 1. Title`.
+ * How many steps a plan has: the items of its Steps section. Numbered
+ * headings (`### Step 1. Title`, `### 1. Title`) win when there are any, so
+ * a numbered list inside a step isn't counted. Otherwise the top-level
+ * numbered list (`1. **Title**`, `1. Title`, `1) Title`).
  */
 export function countSteps(plan: string): number {
   const section = plan.match(/^## Steps[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)
   if (!section) return 0
-  const headed = section[1]!.match(/^### Step \d+/gm)?.length ?? 0
-  const listed = section[1]!.match(/^\d+\.\s+\*\*/gm)?.length ?? 0
-  return Math.max(headed, listed)
+  const headed = section[1]!.match(/^###\s+(?:Step\s+)?\d+\b/gim)?.length ?? 0
+  if (headed > 0) return headed
+  return section[1]!.match(/^\d+[.)]\s+\S/gm)?.length ?? 0
 }
 
 /**

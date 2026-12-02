@@ -2,7 +2,21 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement, RenderInput } from 'claude-code'
 
 import type { Activity, Board, Feature, Gate, Review, Seed, SeedStage, Stage, Vault } from '../types'
-import { SEGMENTS, barSpans, countSteps, gateOf, overall, segmentFill, segmentWidths, shippedFrom, slugFromArgs, stepFromArgs, verdictOf } from './progress'
+import {
+  SEGMENTS,
+  barSpans,
+  countSteps,
+  gateOf,
+  isSpike,
+  overall,
+  segmentFill,
+  segmentWidths,
+  shippedFrom,
+  slugFromArgs,
+  specSlugOf,
+  stepFromArgs,
+  verdictOf,
+} from './progress'
 import type { Span } from './progress'
 import type { Match } from './vault'
 import { filterSeeds, parseStages, slugOf, splitFrontmatter, uncommittedFrom, unwrap } from './vault'
@@ -290,7 +304,7 @@ const PROGRESS = 'sdlight-progress'
 const SHIPPED_ROWS = 5
 
 const board = atom({ plugin: 'sdlight', key: 'board' } as const, {
-  seeds: 0,
+  seeds: [],
   awaiting: [],
   inFlight: [],
   umbrellas: [],
@@ -329,9 +343,12 @@ async function saveReview($: EngineInterface, slug: string, review: Review): Pro
 /**
  * Where a planned feature stands. Its plan is committed only once plan
  * review passes, so an uncommitted plan is still in review. After that,
- * each code commit is a step: commits typed docs(sdlight) are the vault's
- * own, not steps. A fix after a failed step review counts too, so `done`
- * is an estimate, capped at the plan's steps.
+ * each code commit is a step. Only the branch's own commits count: merges
+ * and what they bring in from another branch don't, and neither do
+ * commits that touch only the vault or are typed docs(sdlight). A fix
+ * after a failed step review counts too, and so do the commits of another
+ * feature built on the same branch, so `done` is an estimate, capped at
+ * the plan's steps.
  */
 async function featureOf($: EngineInterface, slug: string, review?: Review): Promise<Feature> {
   const plan = `${PLANS_DIR}/${slug}.md`
@@ -339,7 +356,11 @@ async function featureOf($: EngineInterface, slug: string, review?: Review): Pro
   const added = (await git($, ['log', '-1', '--format=%H', '--diff-filter=A', 'HEAD', '--', plan])).trim()
   if (!added) return { slug, stage: 'plan-review', steps, done: 0, review }
   const commits = Number(
-    (await git($, ['rev-list', '--count', '--invert-grep', '--grep=^docs[(]sdlight[)]', `${added}..HEAD`])).trim(),
+    (await git($, [
+      'rev-list', '--count', '--first-parent', '--no-merges',
+      '--invert-grep', '--grep=^docs[(]sdlight[)]',
+      `${added}..HEAD`, '--', '.', ':(exclude)docs/sdlight',
+    ])).trim(),
   )
   const done = Math.min(steps, Number.isFinite(commits) ? commits : 0)
   const isApproved = review?.gate === 'final-review' && review.verdict === 'PASS'
@@ -361,7 +382,7 @@ async function loadBoard($: EngineInterface): Promise<Board> {
   const shippedSlugs = new Set(featureFiles.map(file => slugOf(file.name)))
   const planned = new Set(planFiles.map(file => slugOf(file.name)))
   const result: Board = {
-    seeds: seedFiles.length,
+    seeds: seedFiles.map(file => slugOf(file.name)),
     awaiting: [],
     inFlight: [],
     umbrellas: [],
@@ -392,15 +413,17 @@ const holds = (current: Board, slug: string) =>
 
 /**
  * Whether the feature this session last ran a skill on is still under way:
- * the checkout's vault holds it, or a brainstorm on it is still on the
- * branch it started on, with no spec yet. A feature promoted by hand, or
- * left behind by a switch to another branch, drops out here.
+ * the checkout's vault holds it, or a brainstorm on its seed is still on
+ * the branch it started on, with no spec yet. A feature promoted by hand,
+ * left behind by a switch to another branch, or a brainstorm whose seed
+ * is gone without a spec of its name, drops out here.
  */
 function isUnderWay(current: Board, act: Activity): boolean {
   if (holds(current, act.slug)) return true
   return (
     act.gate === 'brainstorm' &&
     act.branch === current.branch &&
+    current.seeds.includes(act.slug) &&
     !current.umbrellas.some(one => one.slug === act.slug) &&
     !current.shipped.some(one => one.slug === act.slug)
   )
@@ -468,6 +491,21 @@ async function trackSkill<R extends { text?: string; isError?: boolean; deny?: s
   return ran
 }
 
+/** End a brainstorm this session is on; any other activity stays. */
+async function endBrainstorm($: EngineInterface): Promise<void> {
+  await update($, activity, act => (act?.gate === 'brainstorm' ? null : act))
+}
+
+/**
+ * A brainstorm that writes a new spec under another name than its seed's
+ * goes on as that spec.
+ */
+async function followNewSpec($: EngineInterface, before: Board, path: string): Promise<void> {
+  const slug = specSlugOf(path)
+  if (!slug || holds(before, slug) || before.umbrellas.some(one => one.slug === slug)) return
+  await update($, activity, act => (act?.gate === 'brainstorm' && act.slug !== slug ? { ...act, slug } : act))
+}
+
 /**
  * The feature the band shows: the checked-out branch's when it is in
  * flight, else this session's while the vault says it is under way.
@@ -485,14 +523,15 @@ function activeFeature(current: Board, act: Activity | null): (Feature & { gate?
 /** What a feature is doing now, in a few words. */
 function stageText(feature: Feature & { gate?: Gate; isRunning?: boolean }): string {
   const { stage, steps, done, gate, isRunning } = feature
-  if (isRunning && gate === 'step-review') return `reviewing step ${Math.min(done + 1, steps) || done}`
+  // A plan whose steps can't be counted has steps 0: say less, not "0 of 0".
+  if (isRunning && gate === 'step-review') return steps > 0 ? `reviewing step ${Math.min(done + 1, steps)}` : 'reviewing a step'
   if (isRunning && gate === 'plan-review') return 'reviewing the plan'
   if (isRunning && gate === 'final-review') return 'final review'
   switch (stage) {
     case 'spec': return 'brainstorming the spec'
     case 'plan': return gate === 'plan' ? 'writing the plan' : 'awaiting a plan'
     case 'plan-review': return 'plan review'
-    case 'build': return `building, step ${Math.min(done + 1, steps)} of ${steps}`
+    case 'build': return steps > 0 ? `building, step ${Math.min(done + 1, steps)} of ${steps}` : 'building'
     case 'final-review': return 'final review'
     case 'promote': return 'promoting'
   }
@@ -868,6 +907,8 @@ export const register: Register = on => {
   // Pipeline skills the model calls: note what runs on which feature, and
   // keep the verdict a review answers. A hook that fails passes the call on.
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
+    // A brainstorm that hands off to a spike stops there, with no spec.
+    if (isSpike(e.skill)) await endBrainstorm($)
     const gate = gateOf(e.skill)
     if (!gate) return next(e)
     return trackSkill($, gate, e.args ?? '', () => next(e))
@@ -881,14 +922,24 @@ export const register: Register = on => {
     return ran
   }).catch(($, e, next) => next(e))
 
+  // A brainstorm writes only into the vault: editing anything else means
+  // the session has moved on from it.
   on('tool.call', { tool: ['Write', 'Edit'] }, async ($, e, next) => {
+    const before = await read($, board)
     const ran = await next(e)
-    if ((e.tool === 'Write' || e.tool === 'Edit') && e.file_path.includes('docs/sdlight/')) await refreshBoard($)
+    if (e.tool !== 'Write' && e.tool !== 'Edit') return ran
+    if (!e.file_path.includes('docs/sdlight/')) {
+      await endBrainstorm($)
+    } else {
+      await followNewSpec($, before, e.file_path)
+      await refreshBoard($)
+    }
     return ran
   }).catch(($, e, next) => next(e))
 
   // The same skills typed as slash commands (/sdlight:sdlc-plan <slug>).
   on('command.run', async ($, e, next) => {
+    if (isSpike(e.command)) await endBrainstorm($)
     const gate = gateOf(e.command)
     if (!gate) return next(e)
     return trackSkill($, gate, e.args, () => next(e))
@@ -1013,7 +1064,7 @@ export const register: Register = on => {
             {current.branch && <Text dimColor>on {current.branch}</Text>}
           </Box>
           <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
-            <Text>{plural(current.seeds, 'seed')}</Text>
+            <Text>{plural(current.seeds.length, 'seed')}</Text>
             <Text color={current.awaiting.length > 0 ? 'warning' : undefined} dimColor={current.awaiting.length === 0}>
               {current.awaiting.length} awaiting a plan
             </Text>
