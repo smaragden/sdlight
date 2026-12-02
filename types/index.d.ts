@@ -48,7 +48,16 @@ export type Verdict = 'PASS' | 'FAIL' | 'HOLD' | 'GAPS'
 export type Stage = 'spec' | 'plan' | 'plan-review' | 'build' | 'final-review' | 'promote'
 
 /** The last review a feature had, as the session saw it. */
-export type Review = { gate: Gate; verdict: Verdict; step?: number }
+export type Review = {
+  gate: Gate
+  verdict: Verdict
+  step?: number
+  /**
+   * The commit that added the feature's spec when the verdict was kept. A
+   * later feature of the same name has another, so the verdict isn't its.
+   */
+  spec: string
+}
 
 export type Feature = {
   slug: string

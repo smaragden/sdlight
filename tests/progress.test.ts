@@ -80,7 +80,12 @@ const forked = (result: string) => ({
  * The vault above (or `files`, which a test may change as it goes), git on
  * `branch` (big-feature), a store in memory.
  */
-function host(on: On, branch: string | (() => string) = 'big-feature', files: Record<string, string> = FILES) {
+function host(
+  on: On,
+  branch: string | (() => string) = 'big-feature',
+  files: Record<string, string> = FILES,
+  specCommit: () => string = () => 'spec1',
+) {
   const seen = { opened: [] as string[] }
   mock.store(on)
   on('session.cwd', async () => ({ value: '/work/project' }))
@@ -104,6 +109,7 @@ function host(on: On, branch: string | (() => string) = 'big-feature', files: Re
       args === 'branch --show-current' ? `${typeof branch === 'string' ? branch : branch()}\n`
       : args.startsWith('log --diff-filter=A --format=%x01%cs') ? '\x012026-10-01\n\ndocs/sdlight/features/matte.md\n'
       : args.startsWith('log -1 --format=%H --diff-filter=A HEAD -- docs/sdlight/plans/big-feature.md') ? 'abc123\n'
+      : args.startsWith('log -1 --format=%H --diff-filter=A HEAD -- docs/sdlight/specs/big-feature.md') ? `${specCommit()}\n`
       : args.startsWith('rev-list --count') ? '2\n'
       : ''
     return {
@@ -188,6 +194,47 @@ describe('progress board and band', () => {
     await stop('agent-7', 'FAIL\n1. tests missing')
     expect(await band.find({ type: 'Text', text: 'building, step 3 of 5' })).toBeDefined()
     expect(await band.find({ type: 'Text', text: /step 3 FAIL/ })).toBeDefined()
+  })
+
+  // A verdict belongs to the feature whose spec it was kept for, not to a
+  // later one that reuses its name.
+  test('a verdict kept for an earlier feature of the same name is dropped', async ($, on) => {
+    const repo = { spec: 'spec1' }
+    host(on, 'big-feature', FILES, () => repo.spec)
+    on('tool.call', { tool: 'Skill' }, async () => ({ result: forked('PASS'), text: '' }))
+    await $.command.run({ ...RUN, command: 'progress' })
+    await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_1', skill: 'sdlight:sdlc-final-review', args: 'big-feature' })
+    const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+    expect(await band.find({ type: 'Text', text: 'promoting' })).toBeDefined()
+
+    repo.spec = 'spec2'
+    await $.command.run({ ...RUN, command: 'progress' })
+    expect(await band.find({ type: 'Text', text: 'promoting' })).toBeUndefined()
+    expect(await band.find({ type: 'Text', text: 'building, step 3 of 5' })).toBeDefined()
+  })
+
+  // The band fits whatever slot it gets: never wider than its columns, and
+  // the bar only when a second row fits.
+  test('the band fits a narrow, short slot', async ($, on) => {
+    host(on)
+    await $.command.run({ ...RUN, command: 'progress' })
+    const narrow = await $.ui.mount({
+      plugin: 'sdlight',
+      surface: 'terminal',
+      component: 'AbovePrompt',
+      props: { ...BAND, bodyColumns: 15 },
+    })
+    const bar = await narrow.find({ type: 'Text', text: /^[█▒░]+$/ })
+    expect(bar?.text.length).toBe(14)
+    await narrow.unmount()
+    const short = await $.ui.mount({
+      plugin: 'sdlight',
+      surface: 'terminal',
+      component: 'AbovePrompt',
+      props: { ...BAND, maxRows: 1 },
+    })
+    expect(await short.find({ type: 'Text', text: '50%' })).toBeDefined()
+    expect(await short.find({ type: 'Text', text: /[█▒░]/ })).toBeUndefined()
   })
 
   // An inline skill's result is its instructions, which quote the verdicts.

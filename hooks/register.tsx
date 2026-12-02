@@ -336,6 +336,11 @@ async function readReviews($: EngineInterface): Promise<Record<string, Review>> 
   return (stored ?? {}) as Record<string, Review>
 }
 
+/** The commit that added a feature's spec, or '' when none did. */
+async function specCommit($: EngineInterface, slug: string): Promise<string> {
+  return (await git($, ['log', '-1', '--format=%H', '--diff-filter=A', 'HEAD', '--', `${SPECS_DIR}/${slug}.md`])).trim()
+}
+
 async function saveReview($: EngineInterface, slug: string, review: Review): Promise<void> {
   const key = await reviewsKey($)
   const stored = ((await $.store.get(key)) ?? {}) as Record<string, Review>
@@ -352,7 +357,9 @@ async function saveReview($: EngineInterface, slug: string, review: Review): Pro
  * feature built on the same branch, so `done` is an estimate, capped at
  * the plan's steps.
  */
-async function featureOf($: EngineInterface, slug: string, review?: Review): Promise<Feature> {
+async function featureOf($: EngineInterface, slug: string, stored?: Review): Promise<Feature> {
+  // A verdict kept for an earlier feature of this name is not this one's.
+  const review = stored && stored.spec === (await specCommit($, slug)) ? stored : undefined
   const plan = `${PLANS_DIR}/${slug}.md`
   const steps = countSteps(await $.fs.read(plan))
   const added = (await git($, ['log', '-1', '--format=%H', '--diff-filter=A', 'HEAD', '--', plan])).trim()
@@ -455,6 +462,7 @@ async function keepVerdict($: EngineInterface, review: PendingReview, text: stri
     gate: review.gate,
     verdict,
     ...(review.gate === 'step-review' ? { step: review.step } : {}),
+    spec: await specCommit($, review.slug),
   })
 }
 
@@ -988,7 +996,8 @@ export const register: Register = on => {
     const feature = activeFeature(await read($, board), await read($, activity))
     if (!feature) return next(e)
     const { Box, Text } = $.ui.resolve(e)
-    const width = Math.max(20, e.props.bodyColumns - 1)
+    // Never wider than the slot, however narrow.
+    const width = Math.max(1, e.props.bodyColumns - 1)
     const percent = Math.round(overall(segmentFill(feature.stage, feature.steps, feature.done)) * 100)
     const current = currentColor(feature)
     const at = SEGMENTS.findIndex(segment => segment.stage === feature.stage)
@@ -1006,11 +1015,13 @@ export const register: Register = on => {
           </Text>
           <Text bold color={current}>{percent}%</Text>
         </Box>
-        <Text>
-          {barSpans(feature.stage, feature.steps, feature.done, width).map(span => (
-            <Text color={spanColor(span, current)} dimColor={span.tone === 'ahead'}>{span.text}</Text>
-          ))}
-        </Text>
+        {e.props.maxRows >= 2 && (
+          <Text>
+            {barSpans(feature.stage, feature.steps, feature.done, width).map(span => (
+              <Text color={spanColor(span, current)} dimColor={span.tone === 'ahead'}>{span.text}</Text>
+            ))}
+          </Text>
+        )}
         {e.props.maxRows >= 3 && (
           <Text>
             {SEGMENTS.map((segment, i) => (
