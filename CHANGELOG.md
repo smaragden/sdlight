@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/smaragden/sdlight/compare/v0.4.0...v0.5.0) (2026-12-02)
+
+
+### Features
+
+* seed status line, /seeds and /browse-seeds on Claude Code ([#14](https://github.com/smaragden/sdlight/issues/14)) ([201bad8](https://github.com/smaragden/sdlight/commit/201bad82be5c2207c68a44b7034783b16fe933ec))
+
 ## [0.4.0](https://github.com/smaragden/sdlight/compare/v0.3.0...v0.4.0) (2026-12-01)
 
 
