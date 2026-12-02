@@ -309,8 +309,17 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify("No seeds to browse.", "info");
         return;
       }
-      const picked = await openSeedPicker(ctx, seeds);
-      if (!picked) return;
+      // Ask before brainstorming; a "no" goes back to the picker.
+      let picked: Seed | null = null;
+      while (!picked) {
+        const choice = await openSeedPicker(ctx, seeds);
+        if (!choice) return;
+        const isConfirmed = await ctx.ui.confirm(
+          "Start brainstorming?",
+          `Brainstorm the seed ${choice.slug}?`,
+        );
+        if (isConfirmed) picked = choice;
+      }
       // Take the chosen seed to brainstorming via an explicit skill
       // invocation, naming the seed by its path/slug.
       pi.sendUserMessage(`/skill:sdlc-brainstorm ${picked.path}`, {

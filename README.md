@@ -110,14 +110,26 @@ the code has since contradicted, and regenerates a project overview.
 There is no build skill. The agent writes code with its normal tools, and
 sdlight supplies the review between steps.
 
-## Pi extras
+## Extras
 
-On Pi, sdlight also loads a small extension:
+On both hosts, sdlight also adds:
 
 - a status line with the number of seeds and how many are uncommitted,
 - `/seeds` to list uncommitted seeds,
 - `/browse-seeds` to scroll through seeds, jump to a random one, and start
-  a brainstorm on it.
+  a brainstorm on it once you confirm.
+
+On Pi these come from an extension. On Claude Code they come from a mod,
+the plugin's hooks module, which needs a Claude Code version with mod
+support. There `/browse-seeds` also shows vault stats, each seed's age,
+related seeds and umbrella stage, and filters the list as you type.
+
+Claude Code also gets workflow progress:
+
+- a progress bar above the prompt for the feature under way, from spec
+  through each build step to promotion, with the last review verdict,
+- `/progress` to see the whole workflow: features in flight, umbrellas and
+  their stages, specs awaiting a plan, and what shipped recently.
 
 ## Documentation
 

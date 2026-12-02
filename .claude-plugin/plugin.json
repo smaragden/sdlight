@@ -8,5 +8,6 @@
   },
   "homepage": "https://github.com/smaragden/sdlight",
   "repository": "https://github.com/smaragden/sdlight",
-  "license": "MIT"
+  "license": "MIT",
+  "types": "./types/index.d.ts"
 }
