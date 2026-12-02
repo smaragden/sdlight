@@ -74,18 +74,22 @@ async function markdownFiles($: EngineInterface, dir: string) {
 }
 
 /**
- * The seed files with uncommitted changes in the working tree, or null when
- * cwd isn't a git work tree.
+ * The seed files with uncommitted changes in the working tree, relative to
+ * cwd, or null when cwd isn't a git work tree.
  */
 async function uncommittedSeeds($: EngineInterface): Promise<string[] | null> {
   try {
-    const inside = await $.process.run(['git', 'rev-parse', '--is-inside-work-tree'])
+    const inside = await $.process.run(['git', 'rev-parse', '--is-inside-work-tree', '--show-prefix'])
     if (inside.exitCode !== 0) return null
+    // Porcelain paths start at the repo root; cwd may be a folder below it.
+    const prefix = inside.stdout.split('\n')[1]?.trim() ?? ''
     const { exitCode, stdout } = await $.process.run([
       'git', 'status', '--porcelain=v1', '--untracked-files=all', '--', SEEDS_DIR,
     ])
     if (exitCode !== 0) return null
     return uncommittedFrom(stdout)
+      .filter(path => path.startsWith(prefix))
+      .map(path => path.slice(prefix.length))
   } catch {
     // git missing or not runnable: treat as no work tree.
     return null
@@ -141,7 +145,7 @@ async function loadVault($: EngineInterface): Promise<Vault> {
 
 type SeedStatus =
   | { kind: 'no-seeds' }
-  // total: seed files in the vault. uncommitted: repo-relative paths of
+  // total: seed files in the vault. uncommitted: cwd-relative paths of
   // seeds not yet committed, or null when cwd isn't a git work tree.
   | { kind: 'ok'; total: number; uncommitted: string[] | null }
 
@@ -335,7 +339,7 @@ async function featureOf($: EngineInterface, slug: string, review?: Review): Pro
   const added = (await git($, ['log', '-1', '--format=%H', '--diff-filter=A', 'HEAD', '--', plan])).trim()
   if (!added) return { slug, stage: 'plan-review', steps, done: 0, review }
   const commits = Number(
-    (await git($, ['rev-list', '--count', '--invert-grep', '--grep=^docs(sdlight)', `${added}..HEAD`])).trim(),
+    (await git($, ['rev-list', '--count', '--invert-grep', '--grep=^docs[(]sdlight[)]', `${added}..HEAD`])).trim(),
   )
   const done = Math.min(steps, Number.isFinite(commits) ? commits : 0)
   const isApproved = review?.gate === 'final-review' && review.verdict === 'PASS'
@@ -457,8 +461,9 @@ async function trackSkill<R extends { text?: string; isError?: boolean; deny?: s
       ...(gate === 'step-review' ? { step: stepFromArgs(args) } : {}),
     })
   }
-  const isShipped = gate === 'promote' && ran.deny === undefined && !ran.isError
-  await update($, activity, () => (isShipped ? null : { slug, gate, isRunning: false, branch }))
+  // Promote runs inline, so its call returns before anything is promoted.
+  // The feature stays on the band until the vault shows it shipped.
+  await update($, activity, () => ({ slug, gate, isRunning: false, branch }))
   await refreshBoard($)
   return ran
 }

@@ -176,6 +176,32 @@ describe('progress board and band', () => {
     expect(await band.find({ type: 'Text', text: 'big-feature' })).toBeUndefined()
   })
 
+  // Promote runs inline: its call returns once the skill is loaded, before
+  // anything is promoted, so the feature stays until the vault shows it shipped.
+  test('a feature stays on the band while promote is under way', async ($, on) => {
+    const files = { ...FILES }
+    host(on, 'main', files)
+    on('ui.render', { component: 'AbovePrompt' }, async ($, e) => $.ui.resolve(e).Box({}))
+    on('tool.call', { tool: 'Skill' }, async () => ({ result: undefined, text: '' }))
+    on('tool.call', { tool: 'Bash' }, async () => ({
+      result: { stdout: '', stderr: '', interrupted: false },
+      text: '',
+    }))
+    await $.command.run({ ...RUN, command: 'progress' })
+    await $.tool.call({ tool: 'Skill', tool_use_id: 'toolu_1', skill: 'sdlight:sdlc-promote', args: 'big-feature' })
+    const band = await $.ui.mount({ plugin: 'sdlight', surface: 'terminal', component: 'AbovePrompt', props: BAND })
+    expect(await band.find({ type: 'Text', text: 'big-feature' })).toBeDefined()
+
+    delete files['docs/sdlight/specs/big-feature.md']
+    files['docs/sdlight/features/big-feature.md'] = '# Big\n'
+    await $.tool.call({
+      tool: 'Bash',
+      tool_use_id: 'toolu_2',
+      command: 'git rm -q docs/sdlight/specs/big-feature.md && git commit -qm promote',
+    })
+    expect(await band.find({ type: 'Text', text: 'big-feature' })).toBeUndefined()
+  })
+
   test('a brainstorm that names no known feature starts fresh', async ($, on) => {
     host(on, 'main')
     on('ui.render', { component: 'AbovePrompt' }, async ($, e) => $.ui.resolve(e).Box({}))
@@ -264,6 +290,9 @@ describe('progress helpers', () => {
     expect(slugFromArgs('plan big-feature please', ['big', 'big-feature'])).toBe('big-feature')
     expect(slugFromArgs('nothing here', ['big'])).toBeUndefined()
     expect(stepFromArgs('plan x, Step 4')).toBe(4)
+    expect(stepFromArgs('big-feature 3')).toBe(3)
+    expect(stepFromArgs('big-feature #3')).toBe(3)
+    expect(stepFromArgs('feature-2')).toBeUndefined()
   })
 
   test('an umbrella lists its stages bare, numbered or bulleted', () => {

@@ -34,10 +34,11 @@ const NOW = Date.parse('2026-10-11')
 
 /**
  * Stands in for the host beneath the plugin: the vault above, git reporting
- * beta as untracked, and a record of the calls the plugin makes. The engine
- * hands the fs hooks paths resolved against the session's cwd.
+ * beta as untracked (under `prefix`, the folder cwd is below the repo root),
+ * and a record of the calls the plugin makes. The engine hands the fs
+ * hooks paths resolved against the session's cwd.
  */
-function host(on: On, files: Record<string, string> = FILES) {
+function host(on: On, files: Record<string, string> = FILES, prefix = '') {
   const seen = { status: [] as (string | undefined)[], runs: [] as string[] }
   mock.clock(on, { now: NOW })
   on('fs.list', async (_$, e) => ({
@@ -57,7 +58,7 @@ function host(on: On, files: Record<string, string> = FILES) {
   on('process.run', async (_$, e) => ({
     value: {
       exitCode: 0,
-      stdout: e.argv[1] === 'status' ? '?? docs/sdlight/seeds/beta.md\n' : 'true\n',
+      stdout: e.argv[1] === 'status' ? `?? ${prefix}docs/sdlight/seeds/beta.md\n` : `true\n${prefix}\n`,
       stderr: '',
       isStdoutTruncated: false,
       isStderrTruncated: false,
@@ -88,6 +89,26 @@ describe('seeds', () => {
       '2 seed(s), 1 uncommitted, commit them to keep them:\n  • beta.md',
     )
     expect(seen.status.at(-1)).toBe('🌱 seeds: 2 (1 uncommitted)')
+  })
+
+  // git prints paths from the repo root, so a session in a folder below it
+  // still matches its seeds.
+  test('seeds are matched to git status from a folder below the repo root', async ($, on) => {
+    host(on, FILES, 'pkg/')
+    const { text } = await $.command.run({ ...RUN, command: 'seeds' })
+    expect(text).toBe(
+      '2 seed(s), 1 uncommitted, commit them to keep them:\n  • beta.md',
+    )
+    await $.command.run({ ...RUN, command: 'browse-seeds' })
+    const ui = await $.ui.mount({
+      plugin: 'sdlight',
+      surface: 'terminal',
+      component: 'Pane',
+      requestId: PANE,
+      props: paneProps(140),
+    })
+    expect(await ui.find({ type: 'Text', text: /1 uncommitted/ })).toBeDefined()
+    await ui.unmount()
   })
 
   test('/browse-seeds shows the vault, the table and the newest seed', async ($, on) => {

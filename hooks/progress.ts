@@ -35,9 +35,12 @@ export function slugFromArgs(args: string, known: readonly string[]): string | u
   return [...known].sort((a, b) => b.length - a.length).find(slug => words.has(slug))
 }
 
-/** The step number a step review's arguments name. */
+/**
+ * The step number a step review's arguments name: after the word "step",
+ * else a bare number at the end, as in `big-feature 3`.
+ */
 export function stepFromArgs(args: string): number | undefined {
-  const match = args.match(/\bstep\s*#?\s*(\d+)/i)
+  const match = args.match(/\bstep\s*#?\s*(\d+)/i) ?? args.match(/(?:^|\s)#?(\d+)\s*$/)
   return match ? Number(match[1]) : undefined
 }
 
