@@ -8,9 +8,9 @@ the work against that spec, and when the feature ships it writes the
 feature's documentation from the code and deletes the notes that led to
 it.
 
-sdlight is nine agent skills. They run on [Claude Code](https://claude.com/claude-code)
-and [Pi](https://github.com/earendil-works/pi) from the same source and
-need no other plugins.
+sdlight is nine agent skills. They run on [Claude Code](https://claude.com/claude-code),
+[Codex](https://developers.openai.com/codex/), and [Pi](https://github.com/earendil-works/pi) from
+the same source and need no other plugins.
 
 ## Why
 
@@ -37,8 +37,15 @@ In Claude Code:
 /plugin install sdlight@sdlight-marketplace
 ```
 
+Or in a terminal with Codex CLI:
+
+```
+codex plugin marketplace add smaragden/sdlight
+codex plugin add sdlight@sdlight-marketplace
+```
+
 Then copy this repo's `templates/` folder into `docs/sdlight/templates/`
-in your project. For Pi, see [docs/install.md](docs/install.md).
+in your project. For Pi and local installs, see [docs/install.md](docs/install.md).
 
 Now talk to your agent as usual:
 
@@ -64,7 +71,7 @@ Now talk to your agent as usual:
 3. **You read the spec.** The workflow stops here. The spec is the one
    place your judgment matters most.
 4. **Plan.** When you ask, `sdlc-plan` writes a step-by-step plan. A
-   reviewer with fresh context checks it against the spec before any code
+   [reviewer](docs/model-routing.md) checks it against the spec before any code
    is written.
 5. **Build.** The agent implements the plan on a feature branch, one
    commit per step. A reviewer checks each step's diff against that step.
@@ -112,7 +119,7 @@ sdlight supplies the review between steps.
 
 ## Extras
 
-On both hosts, sdlight also adds:
+On Claude Code and Pi, sdlight also adds:
 
 - a status line with the number of seeds and how many are uncommitted,
 - `/seeds` to list uncommitted seeds,
@@ -133,7 +140,7 @@ Claude Code also gets workflow progress:
 
 ## Documentation
 
-- [Install](docs/install.md): Claude Code, Pi, and templates
+- [Install](docs/install.md): Claude Code, Codex, Pi, and templates
 - [Workflow](docs/workflow.md): git rules, project phase, when it stops to ask
 - [Layout](docs/layout.md): where files live
 - [Model routing](docs/model-routing.md): which stages use which model

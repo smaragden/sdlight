@@ -30,15 +30,15 @@ hand. See [workflow](workflow.md#project-phase).
 
 ```
 .claude-plugin/
-  plugin.json          Claude Code plugin manifest
-  marketplace.json     lets /plugin marketplace add find the plugin
+  plugin.json          plugin manifest for Claude Code and Codex
+  marketplace.json     marketplace for Claude Code and Codex
 package.json           Pi package manifest
 skills/<name>/SKILL.md the nine skills
 templates/             spec, plan, feature doc, and project doc templates
 extensions/            Pi extension: seed count, /seeds, /browse-seeds
 hooks/                 Claude Code mods: seed count and commands, progress
 types/                 the mods' state types
-tests/                 the mods' tests, run with `claude plugin test .`
+tests/                 Claude Code mod tests and Codex installation test
 scripts/diagrams.py    generates the README diagrams in docs/img/
 docs/sdlight/          sdlight's own vault, from building sdlight with itself
 .github/workflows/     release-please, which versions and releases sdlight

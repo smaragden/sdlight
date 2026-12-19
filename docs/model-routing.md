@@ -1,17 +1,29 @@
 # Model routing
 
-Reviewers that compare one document with another run on a cheaper model
-in a fresh context. Stages that write, and the final review, which needs
-judgment, use the session's model.
+Brainstorm, plan, promote, and refine run in the current session on all
+three hosts. Reviewers follow the read limits in their skills.
 
-| Stage | Model | Context |
+## Claude Code
+
+Claude Code reads the `model` and `context` settings in each skill.
+
+| Review | Model | Context |
 |---|---|---|
-| brainstorm, plan, promote, refine | session model | current session |
-| plan review, step review | `sonnet` | fresh (`context: fork`) |
-| final review | session model | fresh (`context: fork`) |
+| Plan and step | `sonnet` | fresh (`context: fork`) |
+| Final | session model | fresh (`context: fork`) |
 
-The `model` and `context` settings in a skill's frontmatter only work on
-Claude Code. Pi ignores them and runs every reviewer in the current
-session on the session model. Each reviewer's instructions still limit
-what it reads to the spec, the plan, and the diff, so reviews stay
-focused on both hosts.
+## Codex
+
+During a build, sdlc-plan asks for a new subagent at each gate and
+retry. Codex chooses the reviewer model from its agent settings. The
+parent waits for the verdict, tracks retries, and handles promotion.
+
+To request separate reviews explicitly, say "Plan csv-export. Use fresh
+subagents for the reviews." If Codex cannot start a reviewer without
+the parent conversation, it tells you and runs the checks in the
+current session. A missing verdict never clears a gate.
+
+## Pi
+
+Pi ignores the Claude Code settings and runs each review in the
+current session on the session model.

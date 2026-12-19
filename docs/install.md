@@ -1,7 +1,6 @@
 # Install
 
-The same repo installs on Claude Code and on Pi. Both read the same
-`skills/` folder. Only the manifest differs.
+Claude Code, Codex, and Pi all read the same `skills/` folder.
 
 ## Claude Code
 
@@ -12,6 +11,33 @@ The same repo installs on Claude Code and on Pi. Both read the same
 
 To work on sdlight itself, pass the path to your local clone to
 `/plugin marketplace add` instead of `smaragden/sdlight`.
+
+## Codex CLI
+
+Run these commands in a terminal:
+
+```
+codex plugin marketplace add smaragden/sdlight
+codex plugin add sdlight@sdlight-marketplace
+```
+
+For a local install, replace `smaragden/sdlight` with the absolute path
+to your clone. Codex reads the existing `.claude-plugin/` marketplace
+and caches a copy of the plugin. Reinstall after editing the skills.
+
+Run `codex plugin list` and look for `sdlight@sdlight-marketplace` marked
+installed and enabled. Copy the [templates](#templates), then start a
+new Codex session in your project. Try "Seed it: export results as CSV."
+Expect an uncommitted file under `docs/sdlight/seeds/`.
+
+After you brainstorm the seed and approve the spec, try "Plan
+csv-export. Use fresh subagents for the reviews."
+See [model routing](model-routing.md) for what happens when subagents
+are unavailable. Allow local branch creation and commits when prompted.
+A sandbox that blocks git writes can stop the workflow at a commit.
+
+Codex gets the nine skills. The seed browser, status line and progress
+board depend on host-specific extensions.
 
 ## Pi
 
@@ -37,8 +63,8 @@ the seed extension through `pi.extensions`. Pi ignores the `context` and
 
 ## Templates
 
-Neither host installs the templates for you. The skills look for them at
-`docs/sdlight/templates/` in your project, so copy them there once:
+Copy the templates once per project. All three hosts look for them in
+`docs/sdlight/templates/`.
 
 ```
 mkdir -p docs/sdlight
