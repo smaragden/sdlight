@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/smaragden/sdlight/compare/v0.5.0...v0.6.0) (2026-12-19)
+
+
+### Features
+
+* support Codex CLI installation and fresh reviews during builds ([#16](https://github.com/smaragden/sdlight/issues/16)) ([95ac2ef](https://github.com/smaragden/sdlight/commit/95ac2ef884502b4cd5db57265320355cf6fef49b))
+
 ## [0.5.0](https://github.com/smaragden/sdlight/compare/v0.4.0...v0.5.0) (2026-12-02)
 
 
