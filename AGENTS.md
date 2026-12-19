@@ -2,7 +2,7 @@
 
 ## Which job are you doing?
 
-This repo is the source of sdlight, a Claude Code and Pi plugin for a
+This repo is the source of sdlight, a Claude Code, Codex, and Pi plugin for a
 lightweight development workflow (seed, spec, plan, feature doc, with
 review gates). The sdlight skills may also be loaded in your session,
 because the plugin can be installed from this checkout.

@@ -40,6 +40,20 @@ that stage with sdlc-brainstorm.
    sdlc-final-review for the slug. Stop only when a gate sends something
    to a human.
 
+## Reviews on Codex
+
+For each gate, including each retry, use a new subagent without the
+parent conversation when available and permitted. Give it the review
+skill name and path, the slug, and the round number. For step review
+also give it the step number and commit ID or uncommitted diff. Leave
+out the reasoning behind the change. Ask it to follow that skill's
+read limits, return its evidence and verdict, and stop.
+
+Wait for the verdict. The parent tracks rounds, makes revisions and
+runs sdlc-promote only after final PASS. A missing verdict never counts
+as PASS. If you cannot start a reviewer without the conversation, say
+so and run the same review in this session with the same read limits.
+
 ## Seeding scope creep
 
 Planning and building both surface ideas the spec doesn't ask for: a

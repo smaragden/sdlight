@@ -9,6 +9,10 @@ Install sdlight from your clone and use it on a small test project:
 
 - Claude Code: `/plugin marketplace add /path/to/your/clone`, then
   `/plugin install sdlight@sdlight-marketplace`.
+- Codex: follow the [local install steps](docs/install.md#codex-cli).
+  Run `python3 tests/codex.py` with Codex CLI on your path to check that
+  Codex can install and enable all skills in a temporary home. The test
+  makes no model calls.
 - Pi: `pi install /path/to/your/clone -l` from the test project.
 
 A skill change is only tested once you've run the part of the workflow it
